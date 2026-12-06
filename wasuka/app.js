@@ -410,16 +410,25 @@ async function goPrevious() {
 const singerSplit = (s) => String(s || '').split(/\s*[,，、&/]\s*/).filter(Boolean);
 const singerLinks = (s) => singerSplit(s).map((n) => `<button class="slink" data-act="gosinger" data-name="${esc(n)}">${esc(n)}</button>`).join(', ');
 const singerIds = new Map(); // name -> singer id, from the singer search
+const nameKey = (n) => String(n || '').toLowerCase().replace(/\s+/g, '');
 async function goSinger(name) {
   let id = singerIds.get(name);
-  if (!id) {
+  if (id === undefined) {
+    // the song's singer text and the singer list differ in case/spacing ("BRUNO MARS" vs "Bruno Mars"),
+    // and some carry a bracketed alias ("AGA(江海迦)"): try the whole name, then each part
+    const m = name.match(/^(.*?)\s*[(（](.+?)[)）]\s*$/);
+    const tries = [name, ...(m ? [m[2], m[1]] : [])].filter(Boolean);
+    id = '';
     try {
-      const items = (await api.singerSearch(name))?.result?.items || [];
-      const hit = items.find((x) => x.singer_name === name) || (items.length === 1 ? items[0] : null);
-      if (hit) { id = String(hit.id); singerIds.set(name, id); singerMeta.set(id, { name: hit.singer_name, img: hit.singer_img || '' }); }
-    } catch { /* handled below */ }
+      for (const t of tries) {
+        const items = (await api.singerSearch(t))?.result?.items || [];
+        const hit = items.find((x) => nameKey(x.singer_name) === nameKey(t));
+        if (hit) { id = String(hit.id); singerMeta.set(id, { name: hit.singer_name, img: hit.singer_img || '' }); break; }
+      }
+    } catch { return toast('Couldn’t reach the cloud'); }
+    singerIds.set(name, id);
   }
-  if (!id) return toast(`Couldn’t find ${name}`);
+  // no singer entry (common for Western artists): the singer page then lists songs by name alone
   go(`#/list?kind=singer&id=${encodeURIComponent(id)}&name=${encodeURIComponent(name)}`);
 }
 function rowHTML(song, o = {}) {
@@ -757,8 +766,8 @@ async function renderList() {
   let title = '', label = '', img = '';
   if (kind === 'singer') { const m = singerMeta.get(id) || {}; title = m.name || q.get('name') || 'Singer'; label = 'Singer'; img = m.img; }
   else { await loadLists(); const l = explore.lists.find((x) => x.id === id) || {}; title = l.name || 'List'; label = l.kind || 'List'; }
-  const key = kind + ':' + id;
-  if (L.key !== key) Object.assign(L, { key, items: [], page: 0, done: false, title });
+  const key = kind + ':' + id + (id ? '' : ':' + (q.get('name') || ''));
+  if (L.key !== key) Object.assign(L, { key, items: [], page: 0, done: false, title, nofilter: false });
   main().innerHTML = `
     <div><button class="iconbtn back" data-act="back" aria-label="Back">${I.back}</button></div>
     <div class="listhead"><div style="display:flex;flex-direction:column;gap:2px"><span class="label">${esc(label)}</span><h1>${esc(title)}</h1></div>
@@ -777,8 +786,19 @@ async function moreList() {
     let items;
     if (kind === 'singer') {
       const name = singerMeta.get(id)?.name || q.get('name') || '';
-      items = ((await api.singerSongs(id, name, L.page + 1))?.result?.items || []).map(norm);
-      L.done = items.length < 20;
+      // the server matches any singer containing the name, even with an id ("AGA" -> Lady Gaga): keep exact singers only,
+      // and fetch up to 4 pages until something survives that filter
+      let raw = [], tries = 0;
+      items = [];
+      do {
+        raw = (await api.singerSongs(id, name, L.page + 1 + tries))?.result?.items || [];
+        tries++;
+        const exact = L.nofilter ? raw : raw.filter((x) => singerSplit(x.singer_name).some((n) => nameKey(n) === nameKey(name)));
+        // with an id, an empty first page means the listed name differs from the songs' singer text: trust the server
+        if (id && !exact.length && raw.length && !L.items.length) { L.nofilter = true; items = raw.map(norm); break; }
+        items = exact.map(norm);
+      } while (!items.length && raw.length === 20 && tries < 4);
+      L.done = raw.length < 20; L.page += tries - 1;
     } else {
       // a page of the chart can match nothing on the machine; keep going until something shows
       let c, tries = 0;
