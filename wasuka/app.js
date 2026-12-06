@@ -240,6 +240,28 @@ async function fillNames(list) {
   if (changed) saveCacheSoon();
   return changed;
 }
+/* Is the machine itself on? The queue endpoint keeps answering with the last report when it's off.
+   Any command tells us: with the machine off the cloud answers status 500, result.sent false
+   ("设备不在线…"). Code 7 does nothing on the machine, so it's sent as a ping. */
+const M = { online: null };
+function noteGateway(r) {
+  if (!r || typeof r !== 'object' || !r.result || !('sent' in r.result)) return;
+  setOnline(r.status === 200 && r.result.sent !== false);
+}
+function setOnline(v) {
+  if (M.online === v) return;
+  M.online = v;
+  showQueue();
+}
+let pinging = false;
+async function checkMachine() {
+  if (!device || pinging) return;
+  pinging = true;
+  try { noteGateway(await api.remote(7)); } catch { /* cloud unreachable: Q.ok shows that */ } finally { pinging = false; }
+}
+setInterval(() => { if (document.visibilityState === 'visible') checkMachine(); }, 30000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkMachine(); });
+setTimeout(checkMachine, 0);
 async function loadQueue() {
   queueBusy = true;
   try {
@@ -273,7 +295,7 @@ function showQueue() {
   refreshQueuedRows();
   renderChrome();
   // only redraw the queue screen when what it shows changed: redrawing every poll makes the images flicker
-  const key = JSON.stringify([Q.ok, Q.playing, Q.next, Q.sung[0]?.id]);
+  const key = JSON.stringify([Q.ok, M.online, Q.playing, Q.next, Q.sung[0]?.id]);
   if (key !== lastQueueKey) { lastQueueKey = key; if (route().path === '/queue') renderQueue(); }
 }
 setInterval(() => { if (document.visibilityState === 'visible') refreshQueue(); }, 5000);
@@ -336,7 +358,11 @@ async function addSong(id, top) {
   rememberSent(song);
   try {
     const r = await api.send(song, top);
-    if (r.status !== 200) throw new Error(r.message || 'send failed');
+    noteGateway(r);
+    if (r.status !== 200) {
+      rowState.set(id, { s: 'failed', top, why: M.online === false ? 'The karaoke machine is off. Turn it on and try again.' : (r.message || "The cloud didn't accept it.") });
+      return refreshRows(id);
+    }
   } catch {
     rowState.set(id, { s: 'failed', top, why: "Couldn't reach the cloud. Check your connection." });
     return refreshRows(id);
@@ -386,6 +412,8 @@ async function remote(n, ok) {
   if (!device) return;
   try {
     const r = await api.remote(n);
+    noteGateway(r);
+    if (r.status !== 200 && M.online === false) return toast('The karaoke machine is off');
     toast(r.status === 200 ? ok : (r.message || 'The machine didn’t respond'));
   } catch { toast("Couldn't reach the cloud"); }
   if (n === 1) setTimeout(refreshQueue, 1000);
@@ -538,14 +566,16 @@ function render() {
 function renderChrome() {
   const { path } = route();
   const st = $('#status');
-  if (st) setHTML(st, Q.ok === false ? '<span class="dot bad"></span>Can’t reach' : Q.ok ? '<span class="dot ok"></span>Connected' : '<span class="dot"></span>Connecting…');
+  if (st) setHTML(st, Q.ok === false ? '<span class="dot bad"></span>Can’t reach'
+    : M.online === false ? '<span class="dot"></span>TV off'
+    : Q.ok && M.online ? '<span class="dot ok"></span>Connected' : '<span class="dot"></span>Connecting…');
   const dock = $('#dock');
   if (!dock) return;
   if (!device || path === '/pair' || path === '/settings') { setHTML(dock, ''); return; }
-  const p = Q.playing;
+  const off = M.online === false, p = off ? null : Q.playing;
   const mini = Q.ok && path !== '/queue' ? `<div class="mini">
     <button class="open" data-act="goqueue" aria-label="Open now playing">${p ? thumb(p.img, p.singer) : `<span class="thumb fallback" aria-hidden="true" style="background:var(--fab-btn);color:var(--on-fab)">${I.music}</span>`}
-      <span style="min-width:0;display:flex;flex-direction:column;gap:1px"><span class="lbl">${p ? 'NOW PLAYING' : 'AUTOPLAY'}</span><span class="nm">${p ? esc(p.name || 'Song #' + p.id) + (p.singer ? ' · ' + esc(p.singer) : '') : 'Add a song to take over'}</span></span></button>
+      <span style="min-width:0;display:flex;flex-direction:column;gap:1px"><span class="lbl">${off ? 'TV OFF' : p ? 'NOW PLAYING' : 'AUTOPLAY'}</span><span class="nm">${off ? 'Switch it on' : p ? esc(p.name || 'Song #' + p.id) + (p.singer ? ' · ' + esc(p.singer) : '') : 'Add a song to take over'}</span></span></button>
     <button class="round" data-act="prev" aria-label="Restart song, tap again for previous">${I.prev}</button>
     <button class="round" data-act="remote" data-n="2" data-ok="Play / pause" aria-label="Play or pause">${I.pause}</button>
     <button class="round" data-act="remote" data-n="1" data-ok="Skipped" aria-label="Skip song">${I.skip}</button></div>` : '';
@@ -853,13 +883,13 @@ function drawSingers() {
 /* Now playing + queue */
 function renderQueue() {
   if (route().path !== '/queue') return;
-  const p = Q.playing;
+  const off = M.online === false, p = off ? null : Q.playing;
   const focused = document.activeElement?.dataset?.act;
   main().innerHTML = `
     <section class="np" aria-label="Now playing">
-      <div class="label" style="align-self:stretch;text-align:center">${p ? 'Now playing' : 'Autoplay'}</div>
+      <div class="label" style="align-self:stretch;text-align:center">${off ? 'TV off' : p ? 'Now playing' : 'Autoplay'}</div>
       ${p ? thumb(p.img, p.singer, 'art') : `<span class="art fallback" aria-hidden="true">${I.music}</span>`}
-      <div style="display:flex;flex-direction:column;align-items:center;gap:2px"><div class="t">${p ? esc(p.name || 'Song #' + p.id) : 'Autoplay'}</div><div class="s" style="text-align:center;max-width:300px">${p ? singerLinks(p.singer) : 'The TV is picking songs until you add one.'}</div></div>
+      <div style="display:flex;flex-direction:column;align-items:center;gap:2px"><div class="t">${off ? 'The karaoke machine is off' : p ? esc(p.name || 'Song #' + p.id) : 'Autoplay'}</div><div class="s" style="text-align:center;max-width:300px">${off ? 'Turn it on to play songs. Up next is its last known queue.' : p ? singerLinks(p.singer) : 'The TV is picking songs until you add one.'}</div></div>
       <div class="transport">
         <button class="round small" data-act="remote" data-n="6" data-ok="Vocals switched" aria-label="Switch vocals on or off">${I.mic}</button>
         <button class="round" data-act="prev" aria-label="Restart song, tap again for previous">${I.prev}</button>
