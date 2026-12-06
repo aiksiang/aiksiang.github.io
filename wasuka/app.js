@@ -431,7 +431,15 @@ function refreshRows(id) {
     el.outerHTML = rowHTML(songs.get(id), { rank: el.dataset.rank || undefined, ctx: el.dataset.ctx, sub: el.dataset.sub });
   });
 }
-const rowsHTML = (list, o = {}) => list.map((s, i) => rowHTML(s, { ...o, rank: o.ranked ? i + 1 : undefined })).join('');
+const rowsHTML = (list, o = {}) => list.map((s, i) => rowHTML(s, { ...o, rank: o.ranked ? (o.start || 0) + i + 1 : undefined })).join('');
+/* Render items into el; when el already shows the first part of the same list, only add the new ones at the bottom
+   (re-rendering everything reloads every image). */
+function fillList(el, key, items, html) {
+  const n = el.dataset.key === key ? Number(el.dataset.n || 0) : 0;
+  if (n > 0 && n <= items.length) { if (n < items.length) el.insertAdjacentHTML('beforeend', html(items.slice(n), n)); }
+  else el.innerHTML = html(items, 0);
+  el.dataset.key = key; el.dataset.n = items.length;
+}
 
 /* ---------- routing ---------- */
 function route() {
@@ -635,8 +643,15 @@ async function doSearch(q, more = false) {
     if (S.page === 0) S.singers = sr?.result?.items?.length ? sr.result.items : (r?.result?.singers || []);
     S.songs.push(...items); S.page += 1; S.done = items.length < 20;
   } catch { if (seq === S.seq) toast('Search failed. Check your connection.'); }
+  const list = $('#srlist');
+  if (more && list && S.filter !== 'singers') { // add the new songs at the bottom instead of redrawing the results
+    fillList(list, S.q, S.songs, (l) => rowsHTML(l));
+    $('#srmore').innerHTML = searchMore();
+    return;
+  }
   renderResults();
 }
+const searchMore = () => (S.done ? '' : '<button class="textbtn more" data-act="moresearch">Load more</button>');
 /* Before typing: top singers (the singer list's default order is by popularity) and the overall chart. */
 const TOP_CHART = '119'; // 总排行
 let topSingers = null;
@@ -663,7 +678,7 @@ function renderResults() {
   const chips = $('#sfilter'); if (chips) chips.hidden = !S.q;
   if (!S.q) return renderSuggestions(box);
   const singers = S.singers.length ? `<div class="singers">${S.singers.map(singerHTML).join('')}</div>` : '<div class="empty">No singers match.</div>';
-  const songsH = S.songs.length ? `<div class="list">${rowsHTML(S.songs)}</div>${S.done ? '' : '<button class="textbtn more" data-act="moresearch">Load more</button>'}` : `<div class="empty">No songs match “${esc(S.q)}”.</div>`;
+  const songsH = S.songs.length ? `<div class="list" id="srlist" data-key="${esc(S.q)}" data-n="${S.songs.length}">${rowsHTML(S.songs)}</div><div id="srmore">${searchMore()}</div>` : `<div class="empty">No songs match “${esc(S.q)}”.</div>`;
   if (S.filter === 'singers') { box.innerHTML = singers; return; }
   if (S.filter === 'songs') { box.innerHTML = songsH; return; }
   box.innerHTML = (S.singers.length ? `<section><div class="sechead"><span class="label">Singers</span>${S.singers.length > 8 ? '<button class="textbtn" data-act="filter" data-id="singers">See all</button>' : ''}</div><div class="srow${S.singers.length > 4 ? ' two' : ''}">${S.singers.slice(0, 20).map(singerHTML).join('')}</div></section>` : '')
@@ -715,7 +730,8 @@ async function moreList() {
 function drawList() {
   const rows = $('#listrows'); if (!rows) return;
   const kind = route().q.get('kind');
-  rows.innerHTML = L.items.length ? rowsHTML(L.items, { ranked: kind !== 'singer' }) : '<div class="empty">No songs here for your machine.</div>';
+  if (L.items.length) fillList(rows, L.key, L.items, (list, start) => rowsHTML(list, { ranked: kind !== 'singer', start }));
+  else { rows.innerHTML = '<div class="empty">No songs here for your machine.</div>'; rows.dataset.n = 0; }
   $('#listmore').innerHTML = L.done ? '' : '<button class="textbtn more" data-act="morelist" style="width:100%">Load more</button>';
 }
 
@@ -739,8 +755,8 @@ async function moreSingers() {
 }
 function drawSingers() {
   const chips = $('#regions'); if (!chips) return;
-  chips.innerHTML = [{ id: -1, name: 'Popular' }, ...SG.types].map((t) => `<button class="chip" data-act="region" data-id="${esc(t.id)}" aria-pressed="${String(SG.region) === String(t.id)}">${esc(t.name)}</button>`).join('');
-  $('#sgrid').innerHTML = SG.items.map(singerHTML).join('');
+  setHTML(chips, [{ id: -1, name: 'Popular' }, ...SG.types].map((t) => `<button class="chip" data-act="region" data-id="${esc(t.id)}" aria-pressed="${String(SG.region) === String(t.id)}">${esc(t.name)}</button>`).join(''));
+  fillList($('#sgrid'), 'region:' + SG.region, SG.items, (list) => list.map(singerHTML).join(''));
   $('#sgmore').innerHTML = SG.done ? '' : '<button class="textbtn more" data-act="moresingers" style="width:100%">Load more</button>';
 }
 
