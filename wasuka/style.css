@@ -188,9 +188,9 @@ section { display: flex; flex-direction: column; gap: 8px; }
 /* fades: new content fades in; screen changes crossfade (view transitions) */
 @keyframes fadein { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 @keyframes fadeonly { from { opacity: 0; } to { opacity: 1; } }
-#pagebody > *, main > *:not(#searchhead):not(#pagebody), .row, .singer, .mini { animation: fadein .22s ease-out both; }
+#pagebody > *, main > *:not(#searchhead):not(#pagebody), .row, .singer, .mini { animation: fadein .14s ease-out both; }
 .list > .row, .srow > .singer, .singers > .singer { animation-name: fadeonly; }
-::view-transition-old(root), ::view-transition-new(root) { animation-duration: .18s; }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: .12s; }
 @media (prefers-reduced-motion: reduce) { .spin { animation: none; } .toast { transition: none; } *, ::view-transition-old(root), ::view-transition-new(root) { animation: none !important; } }
 
 [hidden] { display: none !important; }
