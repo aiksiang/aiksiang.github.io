@@ -63,6 +63,7 @@ const I = {
   prev: svg('M18 6l-8 6 8 6zM6 6v12'),
   skip: svg('M6 6l8 6-8 6zM18 6v12'),
   pause: svg('M9 6v12M15 6v12'),
+  play: svg('M8 5.5v13l10.5-6.5z'),
   mic: svg('M12 4a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V7a3 3 0 0 0-3-3zM6 11a6 6 0 0 0 12 0M12 17v3'),
   mute: svg('M4 9h4l5-4v14l-5-4H4zM17 9l4 6M21 9l-4 6'),
   shuffle: svg('M4 7h3c4 0 6 10 10 10h3M4 17h3c1.5 0 2.7-1.4 3.8-3.2M13.2 10.2C14.3 8.4 15.5 7 17 7h3M17 4l3 3-3 3M17 14l3 3-3 3', ' style="width:16px;height:16px"'),
@@ -577,7 +578,7 @@ function renderChrome() {
     <button class="open" data-act="goqueue" aria-label="Open now playing">${p ? thumb(p.img, p.singer) : `<span class="thumb fallback" aria-hidden="true" style="background:var(--fab-btn);color:var(--on-fab)">${I.music}</span>`}
       <span style="min-width:0;display:flex;flex-direction:column;gap:1px"><span class="lbl">${off ? 'TV OFF' : p ? 'NOW PLAYING' : 'AUTOPLAY'}</span><span class="nm">${off ? 'Switch it on' : p ? esc(p.name || 'Song #' + p.id) + (p.singer ? ' · ' + esc(p.singer) : '') : 'Add a song to take over'}</span></span></button>
     <button class="round" data-act="prev" aria-label="Restart song, tap again for previous">${I.prev}</button>
-    <button class="round" data-act="remote" data-n="2" data-ok="Play / pause" aria-label="Play or pause">${I.pause}</button>
+    <button class="round" data-act="remote" data-n="2" data-ok="Play / pause" aria-label="Play or pause">${off ? I.play : I.pause}</button>
     <button class="round" data-act="remote" data-n="1" data-ok="Skipped" aria-label="Skip song">${I.skip}</button></div>` : '';
   const n = Q.next.length;
   setHTML(dock, mini + `<nav class="tabs" aria-label="Main">
@@ -893,7 +894,7 @@ function renderQueue() {
       <div class="transport">
         <button class="round small" data-act="remote" data-n="6" data-ok="Vocals switched" aria-label="Switch vocals on or off">${I.mic}</button>
         <button class="round" data-act="prev" aria-label="Restart song, tap again for previous">${I.prev}</button>
-        <button class="round big" data-act="remote" data-n="2" data-ok="Play / pause" aria-label="Play or pause">${I.pause}</button>
+        <button class="round big" data-act="remote" data-n="2" data-ok="Play / pause" aria-label="Play or pause">${off ? I.play : I.pause}</button>
         <button class="round" data-act="remote" data-n="1" data-ok="Skipped" aria-label="Skip song">${I.skip}</button>
         <button class="round small" data-act="remote" data-n="5" data-ok="Mute switched" aria-label="Mute or unmute">${I.mute}</button>
       </div>
