@@ -17,12 +17,22 @@ const store = {
 let device = store.get(K.device, null);
 const songCache = store.get(K.songs, {});
 let history = store.get(K.history, []);
+// Songs this phone sent to the machine, kept apart so browsing never pushes them out (last 500).
+const sent = store.get('wasuka.sent', {});
+function rememberSent(song) {
+  delete sent[song.id];
+  sent[song.id] = { name: song.name, singer: song.singer, img: song.img, t: Date.now() };
+  const keys = Object.keys(sent);
+  if (keys.length > 500) keys.sort((a, b) => sent[a].t - sent[b].t).slice(0, keys.length - 500).forEach((k) => delete sent[k]);
+  store.set('wasuka.sent', sent);
+}
 let cacheTimer = 0;
 function saveCacheSoon() {
   clearTimeout(cacheTimer);
   cacheTimer = setTimeout(() => {
+    // evict by when a song was last seen (t). Object key order is no use here: number-like keys sort numerically.
     const keys = Object.keys(songCache);
-    if (keys.length > 800) keys.slice(0, keys.length - 800).forEach((k) => delete songCache[k]);
+    if (keys.length > 3000) keys.sort((a, b) => (songCache[a].t || 0) - (songCache[b].t || 0)).slice(0, keys.length - 3000).forEach((k) => delete songCache[k]);
     store.set(K.songs, songCache);
   }, 500);
 }
@@ -140,9 +150,11 @@ const api = {
 const songs = new Map();
 function norm(s) {
   const id = String(s.song_no || s.song_id || s.songid || '');
-  const c = songCache[id] || {};
+  const c = songCache[id] || sent[id] || {};
   const song = { id, name: s.song_name || s.songname || c.name || '', singer: s.singer_name || s.singername || c.singer || '', img: s.album_img || c.img || '' };
-  if (id && song.name && (!c.name || !c.img && song.img)) { songCache[id] = { name: song.name, singer: song.singer, img: song.img }; saveCacheSoon(); }
+  if (id && song.name && (!songCache[id] || !c.img && song.img || Date.now() - (c.t || 0) > 864e5)) {
+    songCache[id] = { name: song.name, singer: song.singer, img: song.img, t: Date.now() }; saveCacheSoon();
+  }
   songs.set(id, song);
   return song;
 }
@@ -218,7 +230,7 @@ async function fillNames(list) {
     if (!shard[id]) { notInLookup.add(id); return; }
     const [name, singer, ph] = shard[id].split('|');
     const img = ph ? `https://wxapp.jiashilian.com/wechat/singer_img/${ph}.jpg` : '';
-    songCache[id] = { name, singer, img };
+    songCache[id] = { name, singer, img, t: Date.now() };
     songs.set(id, { id, name, singer, img });
     changed = true;
   }));
@@ -315,6 +327,7 @@ async function addSong(id, top) {
   const before = inQueue(id);
   rowState.set(id, { s: 'sending', top });
   refreshRows(id);
+  rememberSent(song);
   try {
     const r = await api.send(song, top);
     if (r.status !== 200) throw new Error(r.message || 'send failed');
