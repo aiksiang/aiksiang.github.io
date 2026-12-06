@@ -110,17 +110,20 @@ function pair(dev) {
 })();
 
 /* ---------- API ---------- */
+// A request that hangs (flaky mobile data) must not stall the queue poller, which waits on one request at a time.
+const timeout = (ms = 8000) => (AbortSignal.timeout ? AbortSignal.timeout(ms) : (() => { const c = new AbortController(); setTimeout(() => c.abort(), ms); return c.signal; })());
 async function apiGet(path, params = {}) {
   const u = new URL(API + path);
   const p = { set_lang: 1, vername: '', ...params };
   if (device) p.mac = device.mac;
   for (const [k, v] of Object.entries(p)) if (v != null) u.searchParams.set(k, v);
-  const r = await fetch(u, { headers: { Accept: 'application/json' } });
+  const r = await fetch(u, { headers: { Accept: 'application/json' }, signal: timeout() });
   if (!r.ok) throw new Error('HTTP ' + r.status);
   return r.json();
 }
 async function apiPost(path, body) {
   const r = await fetch(API + path, {
+    signal: timeout(),
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify({ set_lang: 1, ...body }),
@@ -542,7 +545,7 @@ function renderChrome() {
   const p = Q.playing;
   const mini = Q.ok && path !== '/queue' ? `<div class="mini">
     <button class="open" data-act="goqueue" aria-label="Open now playing">${p ? thumb(p.img, p.singer) : `<span class="thumb fallback" aria-hidden="true" style="background:var(--fab-btn);color:var(--on-fab)">${I.music}</span>`}
-      <span style="min-width:0;display:flex;flex-direction:column;gap:1px"><span class="lbl">${p && !p.auto ? 'NOW PLAYING' : 'AUTOPLAY'}</span><span class="nm">${p ? esc(p.name || 'Song #' + p.id) + (p.singer ? ' · ' + esc(p.singer) : '') : 'Add a song to take over'}</span></span></button>
+      <span style="min-width:0;display:flex;flex-direction:column;gap:1px"><span class="lbl">${p ? 'NOW PLAYING' : 'AUTOPLAY'}</span><span class="nm">${p ? esc(p.name || 'Song #' + p.id) + (p.singer ? ' · ' + esc(p.singer) : '') : 'Add a song to take over'}</span></span></button>
     <button class="round" data-act="prev" aria-label="Restart song, tap again for previous">${I.prev}</button>
     <button class="round" data-act="remote" data-n="2" data-ok="Play / pause" aria-label="Play or pause">${I.pause}</button>
     <button class="round" data-act="remote" data-n="1" data-ok="Skipped" aria-label="Skip song">${I.skip}</button></div>` : '';
@@ -854,9 +857,9 @@ function renderQueue() {
   const focused = document.activeElement?.dataset?.act;
   main().innerHTML = `
     <section class="np" aria-label="Now playing">
-      <div class="label" style="align-self:stretch;text-align:center">${p && !p.auto ? 'Now playing' : 'Autoplay'}</div>
+      <div class="label" style="align-self:stretch;text-align:center">${p ? 'Now playing' : 'Autoplay'}</div>
       ${p ? thumb(p.img, p.singer, 'art') : `<span class="art fallback" aria-hidden="true">${I.music}</span>`}
-      <div style="display:flex;flex-direction:column;align-items:center;gap:2px"><div class="t">${p ? esc(p.name || 'Song #' + p.id) : 'Autoplay'}</div><div class="s" style="text-align:center;max-width:300px">${p && !p.auto ? singerLinks(p.singer) : (p?.singer ? singerLinks(p.singer) + ' · ' : '') + 'The TV is picking songs until you add one.'}</div></div>
+      <div style="display:flex;flex-direction:column;align-items:center;gap:2px"><div class="t">${p ? esc(p.name || 'Song #' + p.id) : 'Autoplay'}</div><div class="s" style="text-align:center;max-width:300px">${p ? singerLinks(p.singer) : 'The TV is picking songs until you add one.'}</div></div>
       <div class="transport">
         <button class="round small" data-act="remote" data-n="6" data-ok="Vocals switched" aria-label="Switch vocals on or off">${I.mic}</button>
         <button class="round" data-act="prev" aria-label="Restart song, tap again for previous">${I.prev}</button>
@@ -1045,3 +1048,19 @@ document.addEventListener('click', (e) => {
 
 render();
 refreshQueue();
+
+/* Updates: GitHub Pages lets phones cache index.html for up to 10 minutes, so an open app can run an old version.
+   When the app comes back to the foreground, compare our version with the live page's and reload if it's newer. */
+const myVersion = new URL(import.meta.url).searchParams.get('v');
+async function checkUpdate() {
+  try {
+    const html = await (await fetch(`index.html?nc=${Date.now()}`, { cache: 'no-store', signal: timeout() })).text();
+    const live = html.match(/app\.js\?v=(\d+)/)?.[1];
+    if (live && myVersion && live !== myVersion && sessionStorage.getItem('wasuka.reloadedFor') !== live) {
+      sessionStorage.setItem('wasuka.reloadedFor', live); // never loop if the cached copy is still served
+      location.reload();
+    }
+  } catch { /* offline: try next time */ }
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkUpdate(); });
+checkUpdate();
