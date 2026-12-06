@@ -631,13 +631,13 @@ const S = { q: '', filter: 'all', songs: [], singers: [], page: 0, done: false, 
 let searchTimer = 0;
 function renderSearch() {
   main().innerHTML = `
-    <div class="bar"><button class="iconbtn back" data-act="back" aria-label="Back">${I.back}</button>
-      <label class="field" style="flex:1">${I.search}<input id="q" type="search" placeholder="Song or singer" aria-label="Song or singer" enterkeyhint="search" autocomplete="off" value="${esc(S.q)}">
-      <button class="iconbtn plain" data-act="clearq" aria-label="Clear search">${I.x}</button></label></div>
+    <div class="top"><h1>Karaoke</h1><button class="status" id="status" data-act="settings" aria-label="Machine settings"></button></div>
+    <label class="field">${I.search}<input id="q" type="search" placeholder="Song or singer" aria-label="Song or singer" enterkeyhint="search" autocomplete="off" value="${esc(S.q)}">
+      <button class="iconbtn plain" data-act="clearq" aria-label="${S.q ? 'Clear search' : 'Close search'}">${I.x}</button></label>
     <div class="chips" id="sfilter" role="group" aria-label="Show"${S.q ? '' : ' hidden'}>${['all:All', 'songs:Songs', 'singers:Singers'].map((x) => { const [k, v] = x.split(':'); return `<button class="chip" data-act="filter" data-id="${k}" aria-pressed="${S.filter === k}">${v}</button>`; }).join('')}</div>
     <div id="results" style="display:flex;flex-direction:column;gap:16px"></div>`;
   const q = $('#q');
-  q.addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => doSearch(q.value.trim()), 350); });
+  q.addEventListener('input', () => { q.nextElementSibling.setAttribute('aria-label', q.value ? 'Clear search' : 'Close search'); clearTimeout(searchTimer); searchTimer = setTimeout(() => doSearch(q.value.trim()), 350); });
   q.addEventListener('keydown', (e) => { if (e.key === 'Enter') { clearTimeout(searchTimer); doSearch(q.value.trim()); q.blur(); } });
   if (!S.q) setTimeout(() => q.focus(), 50);
   renderResults();
@@ -939,7 +939,9 @@ document.addEventListener('click', (e) => {
     case 'exsel': explore.sel = id; return renderExplore();
     case 'singer': return go(`#/list?kind=singer&id=${encodeURIComponent(id)}&name=${encodeURIComponent(singerMeta.get(id)?.name || '')}`);
     case 'filter': S.filter = id; return renderSearch();
-    case 'clearq': S.q = ''; S.songs = []; S.singers = []; $('#q').value = ''; $('#q').focus(); return renderResults();
+    case 'clearq': // with text: clear it; already empty: close search and go back home
+      if (!$('#q').value) return go('#/');
+      S.q = ''; S.songs = []; S.singers = []; $('#q').value = ''; $('#q').focus(); b.setAttribute('aria-label', 'Close search'); return renderResults();
     case 'moresearch': return doSearch(S.q, true);
     case 'morelist': return moreList();
     case 'region': Object.assign(SG, { region: Number(id), items: [], page: 0, done: false }); return moreSingers();
