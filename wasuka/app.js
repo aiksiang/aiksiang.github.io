@@ -242,10 +242,13 @@ async function loadQueue() {
   try {
     const r = await api.queue();
     const it = r?.result?.items || {};
-    // An entry with ID 0 is the song the machine picked by itself (autoplay): number only, no name.
-    const list = (it.song_list || []).map((x) => ({ ...norm(x), auto: Number(x.ID) === 0 }));
+    // ID 0 marks songs put at the top (send with stop=1, or move to top) AND the machine's own autoplay pick.
+    // Only call it Autoplay when it's the sole entry and this phone didn't just send it.
+    const raw = it.song_list || [];
+    const list = raw.map(norm);
+    if (list[0]) list[0].auto = raw.length === 1 && Number(raw[0].ID) === 0 && !(sent[list[0].id] && Date.now() - sent[list[0].id].t < 6 * 36e5);
     Q.playing = list[0] || null;
-    Q.next = list.slice(1).filter((s) => !s.auto);
+    Q.next = list.slice(1);
     Q.sung = (it.sung_list || []).map(norm);
     Q.sung.forEach((s) => addHistory(s, false));
     Q.ok = true;
