@@ -179,6 +179,18 @@ section { display: flex; flex-direction: column; gap: 8px; }
 .toast { position: fixed; left: 50%; top: 16px; transform: translateX(-50%) translateY(-12px); opacity: 0; visibility: hidden; transition: transform .2s, opacity .2s, visibility .2s; z-index: 30; padding: 10px 16px; border-radius: 10px; background: var(--fab); color: var(--on-fab); font-size: 14px; box-shadow: var(--shadow-float); max-width: calc(100% - 32px); }
 .toast.show { transform: translateX(-50%) translateY(0); opacity: 1; visibility: visible; }
 .more { align-self: center; }
-@media (prefers-reduced-motion: reduce) { .spin { animation: none; } .toast { transition: none; } }
+/* singer names inside rows and now playing */
+.slink { border: 0; background: none; padding: 2px 0; margin: 0; font: inherit; color: inherit; cursor: pointer; text-decoration: underline transparent; text-underline-offset: 2px; transition: color .15s, text-decoration-color .15s; }
+.slink:hover, .slink:active { color: var(--indigo-ink); text-decoration-color: currentColor; }
+.tlink { border: 0; background: none; padding: 0; margin: 0; font: inherit; color: inherit; cursor: pointer; text-align: left; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-decoration: underline transparent; text-underline-offset: 2px; transition: color .15s, text-decoration-color .15s; }
+.tlink:hover, .tlink:active { color: var(--indigo-ink); text-decoration-color: currentColor; }
+
+/* fades: new content fades in; screen changes crossfade (view transitions) */
+@keyframes fadein { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@keyframes fadeonly { from { opacity: 0; } to { opacity: 1; } }
+#pagebody > *, main > *:not(#searchhead):not(#pagebody), .row, .singer, .mini { animation: fadein .22s ease-out both; }
+.list > .row, .srow > .singer, .singers > .singer { animation-name: fadeonly; }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: .18s; }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; } .toast { transition: none; } *, ::view-transition-old(root), ::view-transition-new(root) { animation: none !important; } }
 
 [hidden] { display: none !important; }

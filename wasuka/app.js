@@ -406,6 +406,22 @@ async function goPrevious() {
 }
 
 /* ---------- rows ---------- */
+/* Each singer name is a link to that singer's songs. A song's singer string can hold several ("周杰伦,张惠妹"). */
+const singerSplit = (s) => String(s || '').split(/\s*[,，、&/]\s*/).filter(Boolean);
+const singerLinks = (s) => singerSplit(s).map((n) => `<button class="slink" data-act="gosinger" data-name="${esc(n)}">${esc(n)}</button>`).join(', ');
+const singerIds = new Map(); // name -> singer id, from the singer search
+async function goSinger(name) {
+  let id = singerIds.get(name);
+  if (!id) {
+    try {
+      const items = (await api.singerSearch(name))?.result?.items || [];
+      const hit = items.find((x) => x.singer_name === name) || (items.length === 1 ? items[0] : null);
+      if (hit) { id = String(hit.id); singerIds.set(name, id); singerMeta.set(id, { name: hit.singer_name, img: hit.singer_img || '' }); }
+    } catch { /* handled below */ }
+  }
+  if (!id) return toast(`Couldn’t find ${name}`);
+  go(`#/list?kind=singer&id=${encodeURIComponent(id)}&name=${encodeURIComponent(name)}`);
+}
 function rowHTML(song, o = {}) {
   const st = o.ctx === 'queue' ? null : rowState.get(song.id);
   const { t, tag } = splitTitle(song.name || `Song ${song.id}`);
@@ -434,8 +450,8 @@ function rowHTML(song, o = {}) {
   return `<div class="${cls}" data-row="${id}" data-rank="${esc(o.rank ?? '')}" data-ctx="${esc(o.ctx || '')}" data-sub="${esc(o.sub || '')}">`
     + (o.rank ? `<span class="rank">${esc(o.rank)}</span>` : '')
     + thumb(song.img, song.singer)
-    + `<div class="meta"><div class="title"><span class="t">${esc(t)}</span>${tag ? `<span class="tag">${esc(tag)}</span>` : ''}</div>`
-    + `<div class="sub">${esc(song.singer)}${o.sub ? ` · ${esc(o.sub)}` : ''}</div></div>`
+    + `<div class="meta"><div class="title"><button class="t tlink" data-act="searchtitle" data-q="${esc(t)}">${esc(t)}</button>${tag ? `<span class="tag">${esc(tag)}</span>` : ''}</div>`
+    + `<div class="sub">${singerLinks(song.singer)}${o.sub ? ` · ${esc(o.sub)}` : ''}</div></div>`
     + right + extra + '</div>';
 }
 function refreshRows(id) {
@@ -460,7 +476,16 @@ function route() {
   return { path: path || '/', q: new URLSearchParams(qs || '') };
 }
 const go = (h) => { location.hash = h; };
-window.addEventListener('hashchange', () => { render(); const m = $('#main'); if (m) m.scrollTop = 0; });
+let lastPath = route().path;
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+window.addEventListener('hashchange', () => {
+  const path = route().path, homeSearch = [lastPath, path].every((p) => p === '/' || p === '/search');
+  lastPath = path;
+  const swap = () => { render(); const m = $('#main'); if (m) m.scrollTop = 0; };
+  // crossfade between screens; Home <-> Search keeps the live search box (and the phone keyboard) untouched
+  if (document.startViewTransition && !calm.matches && !homeSearch) document.startViewTransition(swap);
+  else swap();
+});
 
 /* ---------- views ---------- */
 const main = () => $('#main');
@@ -669,6 +694,7 @@ async function doSearch(q, more = false) {
   if (!more) { S.q = q; S.songs = []; S.singers = []; S.page = 0; S.done = false; }
   if (!S.q) return renderResults();
   const seq = ++S.seq;
+  S.busy = true;
   try {
     const [r, sr] = await Promise.all([
       api.search(S.q, S.page + 1),
@@ -679,6 +705,7 @@ async function doSearch(q, more = false) {
     if (S.page === 0) S.singers = sr?.result?.items?.length ? sr.result.items : (r?.result?.singers || []);
     S.songs.push(...items); S.page += 1; S.done = items.length < 20;
   } catch { if (seq === S.seq) toast('Search failed. Check your connection.'); }
+  if (seq === S.seq) S.busy = false;
   const list = $('#srlist');
   if (more && list && S.filter !== 'singers') { // add the new songs at the bottom instead of redrawing the results
     fillList(list, S.q, S.songs, (l) => rowsHTML(l));
@@ -714,6 +741,7 @@ function renderResults() {
   const chips = $('#sfilter'); if (chips) chips.hidden = !S.q;
   if (!S.q) return renderSuggestions(box);
   const singers = S.singers.length ? `<div class="singers">${S.singers.map(singerHTML).join('')}</div>` : '<div class="empty">No singers match.</div>';
+  if (S.busy && !S.songs.length && !S.singers.length) { box.innerHTML = '<div class="empty">Searching…</div>'; return; }
   const songsH = S.songs.length ? `<div class="list" id="srlist" data-key="${esc(S.q)}" data-n="${S.songs.length}">${rowsHTML(S.songs)}</div><div id="srmore">${searchMore()}</div>` : `<div class="empty">No songs match “${esc(S.q)}”.</div>`;
   if (S.filter === 'singers') { box.innerHTML = singers; return; }
   if (S.filter === 'songs') { box.innerHTML = songsH; return; }
@@ -805,7 +833,7 @@ function renderQueue() {
     <section class="np" aria-label="Now playing">
       <div class="label" style="align-self:stretch;text-align:center">${p && !p.auto ? 'Now playing' : 'Autoplay'}</div>
       ${p ? thumb(p.img, p.singer, 'art') : `<span class="art fallback" aria-hidden="true">${I.music}</span>`}
-      <div style="display:flex;flex-direction:column;align-items:center;gap:2px"><div class="t">${p ? esc(p.name || 'Song #' + p.id) : 'Autoplay'}</div><div class="s" style="text-align:center;max-width:300px">${p && !p.auto ? esc(p.singer) : (p?.singer ? esc(p.singer) + ' · ' : '') + 'The TV is picking songs until you add one.'}</div></div>
+      <div style="display:flex;flex-direction:column;align-items:center;gap:2px"><div class="t">${p ? esc(p.name || 'Song #' + p.id) : 'Autoplay'}</div><div class="s" style="text-align:center;max-width:300px">${p && !p.auto ? singerLinks(p.singer) : (p?.singer ? singerLinks(p.singer) + ' · ' : '') + 'The TV is picking songs until you add one.'}</div></div>
       <div class="transport">
         <button class="round small" data-act="remote" data-n="6" data-ok="Vocals switched" aria-label="Switch vocals on or off">${I.mic}</button>
         <button class="round" data-act="prev" aria-label="Restart song, tap again for previous">${I.prev}</button>
@@ -960,6 +988,12 @@ document.addEventListener('click', (e) => {
     case 'back': return window.history.length > 1 ? window.history.back() : go('#/');
     case 'settings': return go('#/settings');
     case 'exsel': explore.sel = id; return renderExplore();
+    case 'gosinger': return goSinger(b.dataset.name);
+    case 'searchtitle': { // same song by other singers: search the title without "(MTV)"-style tags
+      S.filter = 'all'; S.songs = []; S.singers = [];
+      if (route().path === '/search') { $('#q').value = b.dataset.q; return doSearch(b.dataset.q); }
+      S.q = b.dataset.q; doSearch(b.dataset.q); return go('#/search');
+    }
     case 'singer': return go(`#/list?kind=singer&id=${encodeURIComponent(id)}&name=${encodeURIComponent(singerMeta.get(id)?.name || '')}`);
     case 'filter': S.filter = id; return renderSearch();
     case 'clearq': // with text: clear it; already empty: close search and go back home
