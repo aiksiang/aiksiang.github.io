@@ -579,10 +579,34 @@ async function listPage(id, page) {
   await c.busy;
   return c;
 }
+/* Home and Search share one header and one real search box (#searchhead). Moving between them only swaps
+   #pagebody, so a tap on the box focuses it natively and the phone keyboard opens (iOS ignores focus() after a
+   screen change). The wrappers use display:contents so spacing matches the rest of the page. */
+function ensureHead() {
+  if (!$('#searchhead')) {
+    main().innerHTML = `<div id="searchhead" style="display:contents">
+      <div class="top"><h1>Karaoke</h1><button class="status" id="status" data-act="settings" aria-label="Machine settings"></button></div>
+      <label class="field">${I.search}<input id="q" type="search" placeholder="Song or singer" aria-label="Song or singer" enterkeyhint="search" autocomplete="off">
+        <button class="iconbtn plain" data-act="clearq" aria-label="Close search">${I.x}</button></label></div>
+      <div id="pagebody" style="display:contents"></div>`;
+    const q = $('#q');
+    const toSearch = () => { if (route().path === '/') go('#/search'); };
+    q.addEventListener('focus', toSearch);
+    q.addEventListener('click', toSearch);
+    q.addEventListener('input', () => {
+      q.nextElementSibling.setAttribute('aria-label', q.value ? 'Clear search' : 'Close search');
+      clearTimeout(searchTimer); searchTimer = setTimeout(() => doSearch(q.value.trim()), 350);
+    });
+    q.addEventListener('keydown', (e) => { if (e.key === 'Enter') { clearTimeout(searchTimer); doSearch(q.value.trim()); q.blur(); } });
+    renderChrome();
+  }
+  return $('#q');
+}
 function renderHome() {
-  main().innerHTML = `
-    <div class="top"><h1>Karaoke</h1><button class="status" id="status" data-act="settings" aria-label="Machine settings"></button></div>
-    <button class="field" data-act="gosearch" style="width:100%;text-align:left;font-size:16px">${I.search}Song or singer</button>
+  const q = ensureHead();
+  q.value = ''; q.nextElementSibling.hidden = true;
+  if (document.activeElement === q) q.blur();
+  $('#pagebody').innerHTML = `
     <section aria-label="Explore"><div class="label">Explore</div><div class="chips" id="exchips" role="group" aria-label="List"></div><div id="explore" class="list"></div></section>
     <section aria-label="Previously played" id="hist"></section>`;
   renderHistory();
@@ -630,16 +654,14 @@ function singerHTML(s) {
 const S = { q: '', filter: 'all', songs: [], singers: [], page: 0, done: false, seq: 0 };
 let searchTimer = 0;
 function renderSearch() {
-  main().innerHTML = `
-    <div class="top"><h1>Karaoke</h1><button class="status" id="status" data-act="settings" aria-label="Machine settings"></button></div>
-    <label class="field">${I.search}<input id="q" type="search" placeholder="Song or singer" aria-label="Song or singer" enterkeyhint="search" autocomplete="off" value="${esc(S.q)}">
-      <button class="iconbtn plain" data-act="clearq" aria-label="${S.q ? 'Clear search' : 'Close search'}">${I.x}</button></label>
+  const q = ensureHead();
+  if (q.value !== S.q) q.value = S.q;
+  q.nextElementSibling.hidden = false;
+  q.nextElementSibling.setAttribute('aria-label', S.q ? 'Clear search' : 'Close search');
+  $('#pagebody').innerHTML = `
     <div class="chips" id="sfilter" role="group" aria-label="Show"${S.q ? '' : ' hidden'}>${['all:All', 'songs:Songs', 'singers:Singers'].map((x) => { const [k, v] = x.split(':'); return `<button class="chip" data-act="filter" data-id="${k}" aria-pressed="${S.filter === k}">${v}</button>`; }).join('')}</div>
     <div id="results" style="display:flex;flex-direction:column;gap:16px"></div>`;
-  const q = $('#q');
-  q.addEventListener('input', () => { q.nextElementSibling.setAttribute('aria-label', q.value ? 'Clear search' : 'Close search'); clearTimeout(searchTimer); searchTimer = setTimeout(() => doSearch(q.value.trim()), 350); });
-  q.addEventListener('keydown', (e) => { if (e.key === 'Enter') { clearTimeout(searchTimer); doSearch(q.value.trim()); q.blur(); } });
-  if (!S.q) setTimeout(() => q.focus(), 50);
+  if (!S.q && document.activeElement !== q) setTimeout(() => q.focus(), 50); // direct visits; taps already focused it
   renderResults();
 }
 async function doSearch(q, more = false) {
@@ -940,7 +962,7 @@ document.addEventListener('click', (e) => {
     case 'singer': return go(`#/list?kind=singer&id=${encodeURIComponent(id)}&name=${encodeURIComponent(singerMeta.get(id)?.name || '')}`);
     case 'filter': S.filter = id; return renderSearch();
     case 'clearq': // with text: clear it; already empty: close search and go back home
-      if (!$('#q').value) return go('#/');
+      if (!$('#q').value) { $('#q').blur(); return go('#/'); }
       S.q = ''; S.songs = []; S.singers = []; $('#q').value = ''; $('#q').focus(); b.setAttribute('aria-label', 'Close search'); return renderResults();
     case 'moresearch': return doSearch(S.q, true);
     case 'morelist': return moreList();
