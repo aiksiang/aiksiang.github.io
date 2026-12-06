@@ -587,7 +587,7 @@ function ensureHead() {
   if (!$('#searchhead')) {
     main().innerHTML = `<div id="searchhead" style="display:contents">
       <div class="top"><h1>Karaoke</h1><button class="status" id="status" data-act="settings" aria-label="Machine settings"></button></div>
-      <label class="field">${I.search}<input id="q" type="search" placeholder="Song, singer or initials (shdx)" aria-label="Song or singer" enterkeyhint="search" autocomplete="off">
+      <label class="field">${I.search}<input id="q" type="search" placeholder="Song or singer" aria-label="Song or singer" enterkeyhint="search" autocomplete="off">
         <button class="iconbtn plain" data-act="clearq" aria-label="Close search">${I.x}</button></label></div>
       <div id="pagebody" style="display:contents"></div>`;
     const q = $('#q');
