@@ -507,7 +507,8 @@ function renderChrome() {
     <button class="open" data-act="goqueue" aria-label="Open now playing">${p ? thumb(p.img, p.singer) : `<span class="thumb fallback" aria-hidden="true" style="background:var(--fab-btn);color:var(--on-fab)">${I.music}</span>`}
       <span style="min-width:0;display:flex;flex-direction:column;gap:1px"><span class="lbl">${p && !p.auto ? 'NOW PLAYING' : 'AUTOPLAY'}</span><span class="nm">${p ? esc(p.name || 'Song #' + p.id) + (p.singer ? ' · ' + esc(p.singer) : '') : 'Add a song to take over'}</span></span></button>
     <button class="round" data-act="prev" aria-label="Restart song, tap again for previous">${I.prev}</button>
-    <button class="round" data-act="remote" data-n="1" aria-label="Skip song">${I.skip}</button></div>` : '';
+    <button class="round" data-act="remote" data-n="2" data-ok="Play / pause" aria-label="Play or pause">${I.pause}</button>
+    <button class="round" data-act="remote" data-n="1" data-ok="Skipped" aria-label="Skip song">${I.skip}</button></div>` : '';
   const n = Q.next.length;
   setHTML(dock, mini + `<nav class="tabs" aria-label="Main">
     <a class="tab" href="#/" ${path !== '/queue' ? 'aria-current="page"' : ''}>${I.music}Songs</a>
@@ -586,7 +587,7 @@ function ensureHead() {
   if (!$('#searchhead')) {
     main().innerHTML = `<div id="searchhead" style="display:contents">
       <div class="top"><h1>Karaoke</h1><button class="status" id="status" data-act="settings" aria-label="Machine settings"></button></div>
-      <label class="field">${I.search}<input id="q" type="search" placeholder="Song or singer" aria-label="Song or singer" enterkeyhint="search" autocomplete="off">
+      <label class="field">${I.search}<input id="q" type="search" placeholder="Song, singer or initials (shdx)" aria-label="Song or singer" enterkeyhint="search" autocomplete="off">
         <button class="iconbtn plain" data-act="clearq" aria-label="Close search">${I.x}</button></label></div>
       <div id="pagebody" style="display:contents"></div>`;
     const q = $('#q');
