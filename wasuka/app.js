@@ -190,11 +190,40 @@ const Q = { ok: null, playing: null, next: [], sung: [] };
 let queueBusy = false;
 // fresh=true: wait for any request already in flight, then fetch again (it may have started before our change)
 let queueReq = null;
+let lastQueueKey = '';
 async function refreshQueue(fresh = false) {
   if (!device) return;
   if (queueReq) { if (!fresh) return queueReq; await queueReq.catch(() => {}); }
   queueReq = loadQueue();
   try { await queueReq; } finally { queueReq = null; }
+}
+/* Names for songs the machine reports by number only (other phones, the TV remote, autoplay).
+   web/names/<last 3 of the number>.json, built by tools/build_names.py: {"1083924": "name|singer|photo number"} */
+const shardReq = new Map();
+const notInLookup = new Set();
+function nameShard(id) {
+  const k = id.slice(-3).padStart(3, '0');
+  if (!shardReq.has(k)) {
+    shardReq.set(k, fetch(`names/${encodeURIComponent(k)}.json`).then((r) => (r.ok ? r.json() : {}))
+      .catch(() => { shardReq.delete(k); return null; }));
+  }
+  return shardReq.get(k);
+}
+async function fillNames(list) {
+  const need = [...new Set(list.filter((x) => x && x.id && !x.name && !notInLookup.has(x.id)).map((x) => x.id))];
+  let changed = false;
+  await Promise.all(need.map(async (id) => {
+    const shard = await nameShard(id);
+    if (!shard) return; // network trouble: try again next poll
+    if (!shard[id]) { notInLookup.add(id); return; }
+    const [name, singer, ph] = shard[id].split('|');
+    const img = ph ? `https://wxapp.jiashilian.com/wechat/singer_img/${ph}.jpg` : '';
+    songCache[id] = { name, singer, img };
+    songs.set(id, { id, name, singer, img });
+    changed = true;
+  }));
+  if (changed) saveCacheSoon();
+  return changed;
 }
 async function loadQueue() {
   queueBusy = true;
@@ -208,11 +237,26 @@ async function loadQueue() {
     Q.sung = (it.sung_list || []).map(norm);
     Q.sung.forEach((s) => addHistory(s, false));
     Q.ok = true;
+    fillNames([Q.playing, ...Q.next, ...Q.sung]).then((changed) => {
+      if (!changed) return;
+      for (const x of [Q.playing, ...Q.next, ...Q.sung]) {
+        const c = x && !x.name && songCache[x.id];
+        if (c) Object.assign(x, { name: c.name, singer: c.singer, img: x.img || c.img });
+      }
+      Q.sung.forEach((x) => addHistory(x, false));
+      showQueue();
+      if (route().path === '/') renderHistory();
+    });
   } catch { Q.ok = false; }
   finally { queueBusy = false; }
+  showQueue();
+}
+function showQueue() {
   refreshQueuedRows();
   renderChrome();
-  if (route().path === '/queue') renderQueue();
+  // only redraw the queue screen when what it shows changed: redrawing every poll makes the images flicker
+  const key = JSON.stringify([Q.ok, Q.playing, Q.next, Q.sung[0]?.id]);
+  if (key !== lastQueueKey) { lastQueueKey = key; if (route().path === '/queue') renderQueue(); }
 }
 setInterval(() => { if (document.visibilityState === 'visible') refreshQueue(); }, 5000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refreshQueue(); });
@@ -399,6 +443,27 @@ window.addEventListener('hashchange', () => { render(); const m = $('#main'); if
 
 /* ---------- views ---------- */
 const main = () => $('#main');
+
+/* Infinite scroll: near the bottom of #main, press the page's own "Load more" button (search, lists, singers).
+   Keeps going while the page is too short to scroll; pauses after a load that added nothing until the next scroll. */
+let moreBusy = false, morePaused = false, moreTick = 0;
+const MORE = { moresearch: () => doSearch(S.q, true), morelist: () => moreList(), moresingers: () => moreSingers() };
+async function maybeLoadMore() {
+  const m = main();
+  if (!m || moreBusy || morePaused) return;
+  const b = m.querySelector('button.more[data-act^="more"]');
+  if (!b || !MORE[b.dataset.act] || m.scrollHeight - m.scrollTop - m.clientHeight > 2 * m.clientHeight) return;
+  const count = () => m.querySelectorAll('.row, .singer').length;
+  const before = count();
+  moreBusy = true; b.disabled = true; b.textContent = 'Loading…';
+  try { await MORE[b.dataset.act](); } finally { moreBusy = false; }
+  if (count() <= before) { morePaused = true; return; }
+  scheduleMore();
+}
+function scheduleMore() { cancelAnimationFrame(moreTick); moreTick = requestAnimationFrame(maybeLoadMore); }
+document.addEventListener('scroll', (e) => { if (e.target.id === 'main') { morePaused = false; scheduleMore(); } }, true);
+window.addEventListener('hashchange', () => { morePaused = false; });
+new MutationObserver(scheduleMore).observe(document.getElementById('app'), { childList: true, subtree: true });
 function shell() {
   $('#app').innerHTML = `<main id="main"></main><div class="dock"><div class="dock-inner" id="dock"></div></div>`;
 }
@@ -412,10 +477,10 @@ function render() {
 function renderChrome() {
   const { path } = route();
   const st = $('#status');
-  if (st) st.innerHTML = Q.ok === false ? '<span class="dot bad"></span>Can’t reach' : Q.ok ? '<span class="dot ok"></span>Connected' : '<span class="dot"></span>Connecting…';
+  if (st) setHTML(st, Q.ok === false ? '<span class="dot bad"></span>Can’t reach' : Q.ok ? '<span class="dot ok"></span>Connected' : '<span class="dot"></span>Connecting…');
   const dock = $('#dock');
   if (!dock) return;
-  if (!device || path === '/pair' || path === '/settings') { dock.innerHTML = ''; return; }
+  if (!device || path === '/pair' || path === '/settings') { setHTML(dock, ''); return; }
   const p = Q.playing;
   const mini = Q.ok && path !== '/queue' ? `<div class="mini">
     <button class="open" data-act="goqueue" aria-label="Open now playing">${p ? thumb(p.img, p.singer) : `<span class="thumb fallback" aria-hidden="true" style="background:var(--fab-btn);color:var(--on-fab)">${I.music}</span>`}
@@ -423,9 +488,15 @@ function renderChrome() {
     <button class="round" data-act="prev" aria-label="Restart song, tap again for previous">${I.prev}</button>
     <button class="round" data-act="remote" data-n="1" aria-label="Skip song">${I.skip}</button></div>` : '';
   const n = Q.next.length;
-  dock.innerHTML = mini + `<nav class="tabs" aria-label="Main">
+  setHTML(dock, mini + `<nav class="tabs" aria-label="Main">
     <a class="tab" href="#/" ${path !== '/queue' ? 'aria-current="page"' : ''}>${I.music}Songs</a>
-    <a class="tab" href="#/queue" ${path === '/queue' ? 'aria-current="page"' : ''}><span style="position:relative;display:flex">${I.list}${n ? `<span class="badge">${n}</span>` : ''}</span>Queue</a></nav>`;
+    <a class="tab" href="#/queue" ${path === '/queue' ? 'aria-current="page"' : ''}><span style="position:relative;display:flex">${I.list}${n ? `<span class="badge">${n}</span>` : ''}</span>Queue</a></nav>`);
+}
+// skip the DOM write when nothing changed, so images don't reload
+const lastHTML = new WeakMap();
+function setHTML(el, html) {
+  if (lastHTML.get(el) === html && el.innerHTML !== '') return;
+  lastHTML.set(el, html); el.innerHTML = html;
 }
 
 /* Home: search, explore, previously played */
