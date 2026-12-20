@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>State Opera seat finder</title>
+<meta name="claude:search" content="Interactive seat picker for the Prague State Opera (Státní opera). Click any seat on the auditorium map to see a 3D view of the stage from that seat, its area name in English and Czech, an estimated ticket price and a view score. A recommender ranks the best seats for your budget and party size, like a theatre seating-chart and sightline viewer.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#22080f;--panel:#33101a;--panel2:#3f1520;--line:#5a2330;--ink:#f7ecdc;--mute:#cfb3a8;--gold:#e8bd5f;--gold2:#a8843a;--red:#b8324a}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Playfair Display",Georgia,serif;font-weight:700;line-height:1.05;margin:0}
+h1{font-size:clamp(30px,4.4vw,48px)}
+h2{font-size:22px;margin-bottom:10px}
+button,select,input{font:inherit;color:inherit}
+button{background:var(--panel2);border:1px solid var(--line);border-radius:10px;min-height:44px;padding:0 14px;cursor:pointer}
+button:hover{border-color:var(--gold2)}
+button[aria-pressed=true]{background:var(--gold);color:#2a0b12;border-color:var(--gold);font-weight:600}
+button:focus-visible,select:focus-visible,input:focus-visible,circle:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+select,input[type=number]{background:var(--panel2);border:1px solid var(--line);border-radius:10px;min-height:44px;padding:0 10px;font-size:16px}
+input[type=range]{width:100%;accent-color:var(--gold);min-height:44px}
+header{padding:22px max(4vw,16px) 14px;display:flex;flex-wrap:wrap;gap:14px 28px;align-items:end;justify-content:space-between;border-bottom:1px solid var(--line);background:linear-gradient(#3a0f1a,var(--bg))}
+header p{margin:6px 0 0;color:var(--mute);max-width:62ch}
+.seg{display:flex;gap:6px;flex-wrap:wrap}
+main{display:grid;gap:18px;padding:18px max(4vw,16px) 28px;grid-template-columns:minmax(0,1fr);grid-template-areas:"view" "info" "map" "rec" "prices" "notes";max-width:1500px;margin:0 auto}
+@media(min-width:1000px){main{grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);grid-template-areas:"map view" "map info" "rec rec" "prices notes"}}
+section{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px}
+#viewBox{grid-area:view;padding:0;overflow:hidden;position:relative}
+#info{grid-area:info}
+#mapBox{grid-area:map}
+#rec{grid-area:rec}
+#prices{grid-area:prices}
+#notes{grid-area:notes}
+#cv{display:block;width:100%;aspect-ratio:16/10;background:#140407;touch-action:none;cursor:grab}
+#cv:active{cursor:grabbing}
+.vbar{position:absolute;left:0;right:0;bottom:0;display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between;padding:10px;background:linear-gradient(transparent,#0e0205e0)}
+.vbar span{font-size:14px;color:#f3dfc9;text-shadow:0 1px 2px #000}
+.vbar .seg button{background:#2a0b12cc}
+@media(max-width:700px){#cv{aspect-ratio:4/3}.vbar{position:static;background:var(--panel)}.vbar span{text-shadow:none;color:var(--mute)}}
+.vtop{position:absolute;left:12px;top:10px;right:12px;font-weight:600;text-shadow:0 1px 3px #000;font-size:15px;pointer-events:none}
+#err{display:none;padding:30px;color:var(--mute)}
+.big{display:flex;flex-wrap:wrap;gap:10px 28px;align-items:baseline;margin:8px 0 12px}
+.big b{font-family:"Playfair Display",Georgia,serif;font-size:40px;color:var(--gold);line-height:1}
+.big small{display:block;color:var(--mute);font-size:13px}
+.cz{color:var(--mute);font-size:15px}
+.bars{display:grid;gap:8px;margin:10px 0}
+.bar{display:grid;grid-template-columns:9.5em minmax(0,1fr) 4.2em;gap:10px;align-items:center;font-size:14px}
+.bar i{display:block;height:10px;border-radius:5px;background:var(--line);overflow:hidden}
+.bar i u{display:block;height:100%;background:var(--gold);border-radius:5px}
+.bar em{font-style:normal;text-align:right;color:var(--mute)}
+ul{margin:8px 0 0;padding-left:20px}
+li{margin:4px 0}
+#map{width:100%;height:auto;display:block;user-select:none}
+#map circle{cursor:pointer}
+#map text{fill:var(--mute);font:600 13px Inter,sans-serif;pointer-events:none}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:14px;margin:10px 0 4px}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.legend i{width:14px;height:14px;border-radius:50%;display:inline-block}
+.row{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:end;margin-bottom:12px}
+.row label{display:grid;gap:4px;font-size:14px;color:var(--mute)}
+.picks{display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(250px,1fr))}
+.pick{text-align:left;display:grid;gap:2px;padding:12px 14px;border-radius:12px;min-height:0}
+.pick b{font-size:15px}
+.pick span{font-size:14px;color:var(--mute)}
+.pick strong{color:var(--gold);font-size:18px}
+.pick.on{border-color:var(--gold);box-shadow:0 0 0 1px var(--gold)}
+.pg{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px}
+.pg label{display:grid;gap:4px;font-size:14px;color:var(--mute)}
+.pg input{width:100%}
+.mute{color:var(--mute);font-size:14px}
+a{color:var(--gold)}
+.hint{font-size:14px;color:var(--mute);margin:0 0 8px}
+#soldBar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>State Opera seat finder</h1>
+    <p>Prague · Státní opera. Tap a seat on the map to see the stage from it, its area and estimated price, or let the finder rank the best seats for you.</p>
+  </div>
+  <div>
+    <div class="mute" style="margin-bottom:6px">Performance type</div>
+    <div class="seg" id="showSeg">
+      <button type="button" data-show="opera" aria-pressed="true">Opera</button>
+      <button type="button" data-show="ballet" aria-pressed="false">Ballet</button>
+    </div>
+  </div>
+</header>
+
+<main>
+  <section id="viewBox" aria-label="View from the selected seat">
+    <canvas id="cv"></canvas>
+    <div id="err">3D view needs WebGL, which this browser has turned off. The map, prices and scores still work.</div>
+    <div class="vtop" id="vtitle">Loading the auditorium…</div>
+    <div class="vbar">
+      <span>Drag to look around · double-tap to recentre</span>
+      <div class="seg">
+        <button type="button" id="zoomBtn" aria-pressed="false">Opera glasses</button>
+        <button type="button" id="lightBtn" aria-pressed="false">House lights</button>
+        <button type="button" id="resetBtn">Recentre</button>
+      </div>
+    </div>
+  </section>
+
+  <section id="info" aria-live="polite">
+    <div id="infoBody"></div>
+  </section>
+
+  <section id="mapBox">
+    <h2>Auditorium map</h2>
+    <div class="row" style="margin-bottom:6px">
+      <div class="seg" id="colorSeg">
+        <button type="button" data-color="price" aria-pressed="true">Colour by price</button>
+        <button type="button" data-color="score" aria-pressed="false">Colour by view score</button>
+      </div>
+    </div>
+    <div class="legend" id="legend"></div>
+    <svg id="map" viewBox="0 40 1080 1130" role="group" aria-label="Seat map, stage at the top"></svg>
+    <div id="soldBar">
+      <button type="button" id="soldBtn" aria-pressed="false">Mark sold seats</button>
+      <button type="button" id="allSold">Mark all sold</button>
+      <button type="button" id="noneSold">Clear sold</button>
+      <span class="mute" id="soldCount"></span>
+    </div>
+    <p class="hint" style="margin-top:8px">Copy availability from the ticket site: switch on “Mark sold seats” and tap seats to grey them out (or mark all sold, then tap the free ones). The finder then skips them.</p>
+  </section>
+
+  <section id="rec">
+    <h2>Find my best seat</h2>
+    <div class="row">
+      <label>Seats together
+        <select id="party"><option>1</option><option selected>2</option><option>3</option><option>4</option></select>
+      </label>
+      <label style="flex:1 1 220px">Max price per ticket: <span id="budgetOut"></span>
+        <input type="range" id="budget" min="300" max="3000" step="10">
+      </label>
+      <div>
+        <div class="mute" style="margin-bottom:4px">I care most about</div>
+        <div class="seg" id="prioSeg">
+          <button type="button" data-prio="view" aria-pressed="false">Best view</button>
+          <button type="button" data-prio="value" aria-pressed="true">Best value</button>
+          <button type="button" data-prio="cheap" aria-pressed="false">Cheapest good seat</button>
+        </div>
+      </div>
+    </div>
+    <div class="picks" id="picks"></div>
+  </section>
+
+  <section id="prices">
+    <h2>Prices per category (CZK)</h2>
+    <p class="hint">Estimates. Listings on czechopera.cz show State Opera operas at about 650–2,290 CZK (e.g. Nabucco) and ballets at about 490–1,390 CZK (e.g. Liliom); the steps in between are interpolated. Type in the real prices from your performance's ticket page and everything updates.</p>
+    <div class="pg" id="priceGrid"></div>
+  </section>
+
+  <section id="notes">
+    <h2>How to read this</h2>
+    <ul>
+      <li><b>View score</b> (0–100) mixes how much of the stage action area you can see (blocked by box walls, railings, the proscenium and the heads in front, assuming a full house) with side angle, distance and how steeply you look up or down.</li>
+      <li><b>Layout</b> follows the seat map you shared: stalls in front, four tiers of side boxes, a balcony block and the gallery at the top. Seat counts, heights and distances are modelled approximately (about 900 seats; the real house holds about 1,040), so treat the 3D view as a close guide, not a photo.</li>
+      <li><b>Area names</b> are my reading of the map, with the usual Czech terms. The ticket site's own labels may differ slightly.</li>
+      <li><b>Sightline tips</b> from visitor reports: raked rear stalls see well, the very front rows are flatter, and the second row of a side box is the classic obstructed seat. The 2020 renovation added subtitle displays at the seats.</li>
+    </ul>
+  </section>
+</main>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
