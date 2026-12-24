@@ -1,0 +1,29 @@
+/* Postcard design tokens. Dark values apply when the device is in dark mode. */
+@font-face { font-family: Inter; font-weight: 100 900; font-display: swap; src: url(../fonts/inter-latin.woff2) format('woff2'); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: Inter; font-weight: 100 900; font-display: swap; src: url(../fonts/inter-latin-ext.woff2) format('woff2'); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "JetBrains Mono"; font-weight: 400; font-display: swap; src: url(../fonts/jetbrains-mono-latin.woff2) format('woff2'); }
+:root {
+  color-scheme: light dark;
+  --font-sans: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --pc-paper: #FBF6EE; --pc-map: #F3ECE0; --pc-card: #FFFFFF; --pc-ink: #1F1D2B; --pc-muted: #5E5A6B;
+  --pc-line: #E7DFD2; --pc-handle: #D8CFC0; --pc-faint: #8F8A98;
+  --pc-indigo: #3846A8; --pc-indigo-hover: #26317A; --pc-indigo-soft: #E4E7F8; --pc-indigo-ink: #3846A8;
+  --pc-mustard: #E3A21A; --pc-scrim: rgba(31, 29, 43, .28);
+  --pc-fab: #1F1D2B; --pc-on-fab: #FFFFFF; --pc-on-accent: #FFFFFF;
+  --pc-warn: #9A5600; --pc-warn-bg: #FBF0DC; --pc-error: #B3261E; --pc-error-bg: #F9E3E1; --pc-ok: #2E7D4F;
+  --pc-tint-base: #FFFFFF;
+  --pc-cat-06: #2B8F87; --pc-cat-08: #5A8F3A; --pc-cat-10: #A87A12; --pc-cat-12: #CF6526; --pc-cat-16: #9C2F5A; --pc-cat-18: #86498F; --pc-cat-20: #5F6B8A;
+  --pc-r-input: 8px; --pc-r-btn: 10px; --pc-r-tile: 12px; --pc-r-sheet: 20px; --pc-r-pill: 999px; --pc-touch: 44px;
+  --pc-shadow-btn: 0 2px 8px rgba(31, 29, 43, .16); --pc-shadow-pop: 0 10px 24px rgba(31, 29, 43, .14); --pc-shadow-sheet: 0 -6px 20px rgba(31, 29, 43, .12);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --pc-paper: #17151F; --pc-map: #1F1C29; --pc-card: #24212F; --pc-ink: #F2EFE8; --pc-muted: #A8A4B5;
+    --pc-line: #3A3647; --pc-handle: #4A4558; --pc-faint: #7D7889;
+    --pc-indigo: #5A6AD6; --pc-indigo-hover: #7886E6; --pc-indigo-soft: #2A2F5E; --pc-indigo-ink: #B3BCF7;
+    --pc-scrim: rgba(0, 0, 0, .5); --pc-fab: #F2EFE8; --pc-on-fab: #1F1D2B;
+    --pc-warn: #F0B25C; --pc-warn-bg: #3A2D14; --pc-error: #F29089; --pc-error-bg: #40201E; --pc-tint-base: #24212F;
+    --pc-shadow-btn: 0 2px 8px rgba(0, 0, 0, .5); --pc-shadow-pop: 0 10px 24px rgba(0, 0, 0, .5); --pc-shadow-sheet: 0 -6px 20px rgba(0, 0, 0, .5);
+  }
+}
