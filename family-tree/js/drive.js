@@ -1,14 +1,16 @@
 // Google sign-in and Drive.
 //
-// The app asks for one permission, drive.file: it can only see files it made itself, or
-// files the person picks in Google's own file picker. Nothing else in their Drive.
+// It asks in two steps. Signing in gives only a name and email. Drive is asked for later, from
+// the intro page, and only as drive.file: the app can see files it made itself, or files the
+// person picks in Google's own file picker. Nothing else in their Drive.
+const BASIC = 'openid email profile';
 const SCOPE = 'https://www.googleapis.com/auth/drive.file';
 const API = 'https://www.googleapis.com/drive/v3', UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
 const FOLDER = 'application/vnd.google-apps.folder', GED = 'application/x-gedcom';
 const FIELDS = 'id,name,mimeType,modifiedTime,md5Checksum,trashed,ownedByMe,owners(displayName),capabilities(canEdit),webViewLink';
 export const FOLDER_NAME = 'family-tree';
 
-// kind: 'signin' (needs a new sign-in), 'offline', 'declined', 'closed', 'blocked', 'missing', 'denied', 'busy', 'other'
+// kind: 'signin' (needs a new sign-in), 'account' (they chose a different one), 'left' (signed out meanwhile), 'offline', 'declined', 'closed', 'blocked', 'missing', 'denied', 'off' (the Drive API isn't on for the app), 'busy', 'other'
 export class DriveError extends Error { constructor(kind, message = kind) { super(message); this.kind = kind; } }
 
 const scripts = {};
@@ -21,55 +23,82 @@ const load = (src) => (scripts[src] ||= new Promise((ok, no) => {
 export class Drive {
   constructor(config, storage) {
     this.config = config; this.storage = storage;
-    try { this.session = JSON.parse(storage.getItem('ft.google') || 'null'); } catch { this.session = null; }
+    this.session = this.stored(); this.kept = !!this.session; this.era = 0; // the era changes at sign-out, so an answer still on its way is dropped
   }
+  stored() { try { return JSON.parse(this.storage.getItem('ft.google') || 'null'); } catch { return null; } }
   get configured() { return !!this.config.clientId; }
-  get signedIn() { return !!this.session && this.session.until > Date.now(); }
-  get known() { return !!this.session; }
+  get signedIn() { return this.known && this.session.until > Date.now(); } // and Drive can be reached
+  get known() { return !!this.session && !!this.session.drive; } // has given Drive access before
+  get greeted() { return !!this.session && !this.session.drive; } // signed in, Drive not given yet
+  get name() { return (this.session && this.session.name) || ''; }
   get email() { return (this.session && this.session.email) || ''; }
-  remember(patch) { this.session = { ...this.session, ...patch }; try { this.storage.setItem('ft.google', JSON.stringify(this.session)); } catch { /* private mode */ } }
-  forget() { this.session = null; this.folderId = null; this.storage.removeItem('ft.google'); }
+  get who() { return (this.session && this.session.who) || ''; } // Drive's own id for the account
+  remember(patch, era = this.era) { if (era !== this.era) return; this.session = { ...this.session, ...patch }; try { this.storage.setItem('ft.google', JSON.stringify(this.session)); this.kept = true; } catch { this.kept = false; /* private mode */ } }
+  // What another tab did to the sign-in: 'left' (signed out), 'other' (someone else signed in) or ''.
+  heed() {
+    if (!this.session || !this.kept) return ''; const now = this.stored(); if (!now) return 'left';
+    if (now.who && this.who && now.who !== this.who) return 'other';
+    if (now.who && now.who === this.who) this.session = now; return '';
+  }
+  forget() { this.era++; this.asking = null; this.session = null; this.folderId = null; this.storage.removeItem('ft.google'); }
 
   /* ---------- sign-in ---------- */
   // Has to be loaded before the tap: browsers only allow a sign-in window straight from a tap.
   prepare() { return load('https://accounts.google.com/gsi/client'); }
-  signIn({ choose = false } = {}) {
+  // Without `drive` it asks only who they are. Google adds what they allowed before, so someone
+  // who has given Drive access already gets it back in the same step.
+  signIn({ drive = true, choose = false } = {}) {
     if (this.asking) return this.asking;
     const g = window.google && window.google.accounts && window.google.accounts.oauth2;
     if (!g) { this.prepare().catch(() => {}); return Promise.reject(new DriveError(navigator.onLine === false ? 'offline' : 'blocked')); }
-    return (this.asking = new Promise((ok, no) => {
+    const era = this.era, asking = new Promise((ok, no) => {
       const client = g.initTokenClient({
-        client_id: this.config.clientId, scope: SCOPE,
+        client_id: this.config.clientId, scope: drive ? SCOPE : BASIC,
         callback: (r) => {
-          if (r.error) return no(new DriveError(r.error === 'access_denied' ? 'declined' : 'other', r.error_description || r.error));
-          if (!g.hasGrantedAllScopes(r, SCOPE)) return no(new DriveError('declined'));
-          if (choose) { this.folderId = null; this.remember({ email: '' }); } // may be someone else now
-          this.remember({ token: r.access_token, until: Date.now() + (Number(r.expires_in) - 60) * 1000 }); ok();
+          if (era !== this.era) return no(new DriveError('left'));
+          if (r.error) return no(new DriveError(r.error !== 'access_denied' ? 'other' : drive ? 'declined' : 'closed', r.error_description || r.error));
+          const given = g.hasGrantedAllScopes(r, SCOPE);
+          if (drive && !given) return no(new DriveError('declined'));
+          ok({ drive: given, token: r.access_token, until: Date.now() + (Number(r.expires_in) - 60) * 1000 });
         },
         error_callback: (e) => no(new DriveError(e.type === 'popup_closed' ? 'closed' : e.type === 'popup_failed_to_open' ? 'blocked' : 'other', e.message))
       });
       client.requestAccessToken({ prompt: choose ? 'select_account' : '', ...(!choose && this.email ? { login_hint: this.email } : {}) });
-    }).finally(() => { this.asking = null; }));
+    }).then(async (got) => {
+      if (!drive) { this.folderId = null; Object.assign(got, { email: '', name: '', who: '' }); } // may be someone else now
+      else if (this.who) { // reconnecting: the open tree and its waiting edits are this account's, so nobody else's will do
+        const { user } = await this.query('about', { fields: 'user(permissionId)' }, got.token);
+        if (era === this.era && user.permissionId !== this.who) throw new DriveError('account');
+      } else if (this.known) await this.query('about', { fields: 'user(permissionId)' }, got.token).then(({ user }) => { got.who = user.permissionId; }, () => {}); // signed in with an older version, which didn’t note who
+      if (era !== this.era) throw new DriveError('left'); this.remember(got);
+    }).finally(() => { if (this.asking === asking) this.asking = null; });
+    return (this.asking = asking);
   }
 
   /* ---------- requests ---------- */
-  async call(url, { method = 'GET', headers = {}, body, raw } = {}) {
+  async call(url, { method = 'GET', headers = {}, body, raw, token } = {}) { // `token` is one not taken on yet
+    const era = this.era;
     for (let attempt = 0; ; attempt++) {
-      if (!this.signedIn) throw new DriveError('signin');
+      if (era !== this.era) throw new DriveError('left'); if (!token && !this.signedIn) throw new DriveError('signin');
       let r;
-      try { r = await fetch(url, { method, body, headers: { ...headers, Authorization: 'Bearer ' + this.session.token } }); } catch { throw new DriveError('offline'); }
-      if (r.ok) return raw ? r.arrayBuffer() : r.status === 204 ? null : r.json();
+      try { r = await fetch(url, { method, body, headers: { ...headers, Authorization: 'Bearer ' + (token || this.session.token) } }); } catch { throw new DriveError('offline'); }
+      if (r.ok) { const got = raw ? await r.arrayBuffer() : r.status === 204 ? null : await r.json(); if (era !== this.era) throw new DriveError('left'); return got; }
       const info = await r.json().catch(() => ({})), e = info.error || {}, reason = ((e.errors || [])[0] || {}).reason || '';
-      if (r.status === 401) { this.remember({ until: 0 }); throw new DriveError('signin'); }
+      if (r.status === 401) { if (!token) this.remember({ until: 0 }, era); throw new DriveError('signin'); }
       if (r.status === 429 || r.status >= 500 || /rateLimit/i.test(reason)) { if (attempt < 3) { await new Promise((ok) => setTimeout(ok, 500 * 2 ** attempt + Math.random() * 300)); continue; } throw new DriveError('busy', e.message); }
       if (r.status === 404) throw new DriveError('missing', e.message);
-      if (r.status === 403) throw new DriveError(/insufficientScopes|insufficientPermissions/.test(reason) && /scope/i.test(e.message || '') ? 'declined' : 'denied', e.message);
+      if (/accessNotConfigured|SERVICE_DISABLED/.test(reason + JSON.stringify(e.details || ''))) throw new DriveError('off', e.message);
+      if (r.status === 403) throw new DriveError(/insufficientScopes|insufficientPermissions/.test(reason) && /scope/i.test(e.message || '') ? 'declined' : /\/files\/[^?]/.test(url) ? 'denied' : 'other', e.message); // 'denied' is about one file
       throw new DriveError('other', e.message || `Drive answered ${r.status}`);
     }
   }
-  query(path, params) { return this.call(`${API}/${path}?${new URLSearchParams(params)}`); }
+  query(path, params, token) { return this.call(`${API}/${path}?${new URLSearchParams(params)}`, { token }); }
 
-  async whoami() { const { user } = await this.query('about', { fields: 'user(emailAddress)' }); this.remember({ email: user.emailAddress }); return user.emailAddress; }
+  async profile() { // name and email, which need no Drive access
+    const era = this.era, r = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', { headers: { Authorization: 'Bearer ' + this.session.token } });
+    if (r.ok) { const { email = '', name = '', given_name: given = '' } = await r.json(); this.remember({ email, name: given || name }, era); }
+  }
+  async whoami() { const era = this.era, { user } = await this.query('about', { fields: 'user(emailAddress,permissionId)' }); this.remember({ email: user.emailAddress, who: user.permissionId }, era); return user.emailAddress; }
 
   // Finds the family-tree folder, or makes it. It carries a private mark, so renaming or moving it is fine.
   async folder() {
@@ -95,21 +124,20 @@ export class Drive {
     return this.call(`${UPLOAD}/files?uploadType=multipart&fields=${encodeURIComponent(FIELDS)}`, { method: 'POST', headers: { 'Content-Type': `multipart/related; boundary=${edge}` }, body });
   }
   write(id, text) { return this.call(`${UPLOAD}/files/${encodeURIComponent(id)}?uploadType=media&supportsAllDrives=true&fields=${encodeURIComponent(FIELDS)}`, { method: 'PATCH', headers: { 'Content-Type': GED }, body: new Blob([text]) }); }
+  rename(id, name) { return this.call(`${API}/files/${encodeURIComponent(id)}?supportsAllDrives=true&fields=${encodeURIComponent(FIELDS)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) }); }
 
   /* ---------- Google's file picker ---------- */
-  // Resolves with the id of the file picked, or null. Picking a file is what gives the app access to it.
-  async pick({ fileId = '' } = {}) {
+  // Shows one shared file for the person to pick: that is what gives the app access to it. Resolves with its id, or null.
+  async pick(fileId) {
     if (!this.signedIn) throw new DriveError('signin');
     await load('https://apis.google.com/js/api.js');
     await new Promise((callback, onerror) => window.gapi.load('picker', { callback, onerror: () => onerror(new DriveError('offline')) }));
     const { DocsView, DocsViewMode, PickerBuilder, Action, ViewId } = window.google.picker;
-    const view = (label, mine) => { const v = new DocsView(ViewId.DOCS).setMode(DocsViewMode.LIST).setQuery('.ged').setOwnedByMe(mine); v.setLabel(label); return v; };
     return new Promise((ok) => {
       const b = new PickerBuilder().setOAuthToken(this.session.token).setDeveloperKey(this.config.apiKey).setAppId(this.config.clientId.split('-')[0]).setOrigin(location.origin).setMaxItems(1)
-        .setTitle(fileId ? 'Choose this file to open it' : 'Choose a .ged file').setSize(Math.min(innerWidth - 16, 1050), Math.min(innerHeight - 16, 650))
+        .setTitle('Choose this file to open it').setSize(Math.min(innerWidth - 16, 1050), Math.min(innerHeight - 16, 650))
         .setCallback((d) => { if (d.action === Action.PICKED) ok(d.docs[0].id); else if (d.action === Action.CANCEL || d.action === Action.ERROR) ok(null); });
-      if (fileId) b.addView(new DocsView(ViewId.DOCS).setMode(DocsViewMode.LIST).setFileIds(fileId)); else b.addView(view('My Drive', true)).addView(view('Shared with me', false));
-      b.build().setVisible(true);
+      b.addView(new DocsView(ViewId.DOCS).setMode(DocsViewMode.LIST).setFileIds(fileId)).build().setVisible(true);
     });
   }
 }
