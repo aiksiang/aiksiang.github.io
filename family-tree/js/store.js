@@ -9,7 +9,7 @@ const TOO_BIG = 'The copy in Drive has grown too big to open here. Restore an ol
 export const titleOf = (name) => name.replace(/\.ged(com)?$/i, '');
 
 export class Store {
-  // status: saved | waiting | saving | offline | signin | failed | local
+  // status: saved | waiting | saving | offline | signin | failed | closed
   // `fits` throws when a tree can't be drawn, so that such a file is turned down before it is kept or replaces anything.
   constructor(drive, storage, changed, fits = () => {}) { this.drive = drive; this.storage = storage; this.changed = changed; this.fits = fits; this.exits = 0; this.close(); }
   check(text) { this.fits(read(parse(text))); }
@@ -17,7 +17,7 @@ export class Store {
   still(exits) { if (exits !== this.exits) throw Object.assign(new Error('left'), { kind: 'left' }); }
   // The tree and its edits belong to the account that opened it, and only that one may save them.
   get mine() { return this.drive.signedIn && (!this.who || !this.drive.who || this.drive.who === this.who); }
-  close() { clearTimeout(this.retry); this.id = null; this.who = ''; this.name = ''; this.doc = null; this.tree = null; this.pending = []; this.past = []; this.base = null; this.canEdit = true; this.status = 'local'; this.savedAt = null; this.problem = ''; this.link = ''; this.turn = (this.turn || 0) + 1; }
+  close() { clearTimeout(this.retry); this.id = null; this.who = ''; this.name = ''; this.doc = null; this.tree = null; this.pending = []; this.past = []; this.base = null; this.canEdit = true; this.status = 'closed'; this.savedAt = null; this.problem = ''; this.link = ''; this.turn = (this.turn || 0) + 1; }
   get title() { return titleOf(this.name); }
   emit(note) { this.changed(note); }
   set(status, problem = '') { this.status = status; this.problem = problem; this.emit(); }
@@ -76,7 +76,6 @@ export class Store {
     const turn = this.turn, ending = (/\.ged(com)?$/i.exec(this.name) || ['.ged'])[0], info = await this.drive.rename(this.id, title + ending); if (turn !== this.turn) return;
     this.renames = (this.renames || 0) + 1; this.describe(info); this.keep(true); this.emit();
   }
-  openSample(name, text) { this.close(); this.name = name; this.load(text, ''); this.set('local'); }
 
   /* ---------- editing and saving ---------- */
   edit(op) {
@@ -90,7 +89,7 @@ export class Store {
     this.took(op); return last.op;
   }
   took(op) {
-    this.tree = read(this.doc); if (!this.id) { this.emit(); return true; }
+    this.tree = read(this.doc);
     this.pending.push(op); this.keep(); this.set('waiting'); this.flush(); return true;
   }
   async flush() {

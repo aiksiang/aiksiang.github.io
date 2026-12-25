@@ -8,7 +8,6 @@ import { index, kin } from './relate.js';
 import { decode, parse, serialize, read, details, blank, newId, placeFor, namesToFix, fullName, shortName, NotGedcom } from './ged.js';
 import { ageOf, readDate } from './age.js';
 import { toGed, fromGed } from './dates.js';
-import { SAMPLE } from './sample.js';
 import { SignIn, Intro, Setup, Shared, Person, Card, CardBody, Sheet, Icon } from './views.js';
 
 const CARD = 304, BIG = 400; // past this many people, only what's on screen is drawn
@@ -115,8 +114,6 @@ class App extends Component {
       this.closeSheet(); this.say(`Renamed to ${st.name}`); this.listFiles();
     });
   };
-  openSample = () => { this.store.openSample('Sample tree.ged', SAMPLE); this.enter(); };
-  leaveSample = () => { this.store.close(); this.tree = null; this.setState({ stage: this.front, sheet: null, open: null }); if (this.drive.signedIn) this.setup(); };
   signOut = () => {
     if (this.store.waiting() && !this.state.sure) { this.setState({ sure: true }); return; }
     this.leave();
@@ -131,7 +128,7 @@ class App extends Component {
   enter() {
     const st = this.store; document.title = `${st.title} · Family tree`; this.cam.stop(); this.move = null; this.take(st.tree);
     const next = { ...this.state, stage: 'tree', open: null, sheet: null, line: null, sure: false, q: '' }; this.L = this.arrange(next);
-    if (st.id) try { storage.setItem('ft.last', st.id); } catch { /* fine */ } // only once it is known to draw
+    try { storage.setItem('ft.last', st.id); } catch { /* fine */ } // only once it is known to draw
     const n = this.tree.people.size;
     this.setState({ ...next, hint: n ? 'Drag to move · pinch to zoom · tap a person' : '' }, () => {
       const all = this.fitting(); this.cam.to(all); if (n && all.z < 0.16) this.cam.to(this.focusOn(this.tree.people.keys().next().value, 0.6)); // too big to read whole: begin at the first person in the file
@@ -227,7 +224,7 @@ class App extends Component {
     const p = this.tree.people.get(id), d = details(this.store.doc, p.id), was = { given: p.given, surname: p.surname, surnameFirst: p.surnameFirst, birthDate: fromGed(d.birth), dead: d.dead, deathDate: fromGed(d.death) };
     this.show('edit', 'full', { open: id, form: { ...was, id, was, unsplit: d.unsplit } }); // the form knows whose it is, whoever is tapped meanwhile
   }
-  reach() { if (this.store.id && !this.drive.signedIn) this.drive.signIn().catch((e) => { if (e.kind === 'account') this.say(this.why(e), 5000); }).then(() => this.store.flush()); }
+  reach() { if (!this.drive.signedIn) this.drive.signIn().catch((e) => { if (e.kind === 'account') this.say(this.why(e), 5000); }).then(() => this.store.flush()); }
   get canUndo() { return this.state.stage === 'tree' && !this.state.sheet && this.store.canEdit && this.store.past.length > 0; }
   undo = () => {
     this.reach(); const was = this.tree; this.quiet = true; const op = this.store.undo(); this.quiet = false;
@@ -307,7 +304,7 @@ class App extends Component {
     if (this.wide || !this.sheetEl || this.cam.still.matches) { back(); return; }
     this.sheetEl.style.transition = 'transform .24s cubic-bezier(.4,0,1,1)'; this.sheetEl.style.transform = `translate3d(0,${this.cam.H}px,0)`; this.shutting = true; this.later('shut', 230, back);
   };
-  openFiles = () => { this.show('files', 'mid'); if (this.store.id) this.listFiles(); };
+  openFiles = () => { this.show('files', 'mid'); this.listFiles(); };
 
   /* ---------- drawing ---------- */
   render(_, S) {
@@ -337,7 +334,6 @@ class App extends Component {
   minimap() { const m = this.mapped; if (m && m.L === this.L) return m; const dot = (a) => `M${a.x + a.w / 2 - 52} ${a.y + 52}a52 52 0 1 0 104 0a52 52 0 1 0-104 0z`, b = this.L.box; let d = ''; this.L.at.forEach((a) => { d += dot(a); }); return (this.mapped = { L: this.L, d: SVG(d), box: `${b.x0 - 40} ${b.y0 - 40} ${b.x1 - b.x0 + 80} ${b.y1 - b.y0 + 80}`, stroke: Math.max(8, (b.x1 - b.x0) / 95) }); }
   sync() {
     const st = this.store, t = st.savedAt && new Date(st.savedAt), age = t ? Date.now() - t : 0, when = !t ? '' : age < 90000 ? 'just now' : age < 8e7 && t.getDate() === new Date().getDate() ? t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : t.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
-    if (!st.id) return ['Sample · not saved', 'var(--pc-faint)'];
     if (st.status === 'saving' || st.status === 'waiting') return ['Saving to Drive…', 'var(--pc-mustard)'];
     if (st.status === 'offline') return [st.pending.length ? 'Offline · kept on this device' : 'Offline', 'var(--pc-mustard)'];
     if (st.status === 'signin') return [st.pending.length ? 'Not saved to Drive yet' : 'Not connected to Drive', 'var(--pc-mustard)'];

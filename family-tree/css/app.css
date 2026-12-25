@@ -103,7 +103,10 @@ svg { flex: none; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-li
 .person:active .disc { filter: brightness(.95); }
 .person.halo .disc { box-shadow: 0 0 0 3px var(--pc-map), 0 0 0 6px var(--pc-indigo); }
 .person b { font-weight: 600; line-height: 1.12; }
-.person small { max-width: 78px; overflow: hidden; text-overflow: ellipsis; font-size: 12px; line-height: 16px; color: var(--pc-muted); }
+.person > .near, .person > .mid { display: grid; grid-template-rows: minmax(0, 1fr) auto minmax(0, 1fr); align-items: stretch; justify-items: center; }
+.person > span > span { display: flex; flex-direction: column; align-items: center; }
+.person > span > span:first-child { justify-content: flex-end; }
+.person small { max-width: 78px; overflow: hidden; text-overflow: ellipsis; font-size: 12px; line-height: 14px; color: var(--pc-muted); }
 .person .age { font-weight: 600; font-variant-numeric: tabular-nums; }
 .person .mid b { letter-spacing: -.02em; }
 .person .mid small { max-width: 90px; line-height: 1.2; }

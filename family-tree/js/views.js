@@ -29,7 +29,6 @@ export const SignIn = ({ app, S }) => html`<main class="signin">
         ${S.busy ? 'Waiting for Google…' : 'Continue with Google'}</button>
         <p class="small" style="text-align:center">This only shares your name and email.</p>`
       : html`<p class="callout">Google sign-in isn’t set up for this copy of the app yet. The steps are in README.md.</p>`}
-    <button type="button" class="btn text" onClick=${app.openSample}>Look around a sample tree</button>
   </div></main>`;
 
 const Point = ({ icon, title, sub }) => html`<div class="row"><${Icon} i=${icon} /><span><b>${title}</b><span class="small">${sub}</span></span></div>`;
@@ -80,16 +79,19 @@ export const Files = ({ app, S }) => html`<div class="list">${S.files.map((f) =>
 const cache = new Map();
 const fitted = (s, w, max, min) => { const k = `${s}|${w}|${max}`; if (!cache.has(k)) { if (cache.size > 9000) cache.clear(); cache.set(k, fit(s, w, max, min)); } return cache.get(k); };
 const Lines = ({ f }) => f.lines.map((l) => html`<b style=${{ fontSize: f.size + 'px' }}>${l}</b>`);
+// The name sits on the circle's middle, whatever is above or below it. Two lines are kept smaller, to leave room for the rest, unless one line does as well.
+const named = (s, w, max, two, min) => { const f = fitted(s, w, max, min), one = Math.floor(w / width(s, 1)); return f.lines.length < 2 || f.size <= two ? f : one >= two ? { size: one, lines: [s] } : { ...f, size: two }; };
+const Middle = ({ f, over, under }) => html`<span>${over}</span><span><${Lines} f=${f} /></span><span>${under}</span>`;
 export class Person extends Component {
   shouldComponentUpdate(n) { const p = this.props; return ['x', 'y', 'w', 'h', 'o', 'hue', 'halo', 'only', 'p'].some((k) => n[k] !== p[k]); }
   render({ app, p, x, y, w, h, o, hue, halo, only }) {
-    const near = fitted(shortName(p), 84, 16, 11), sur = p.given ? p.surname : '', age = ageOf(p), mid = fitted(shortName(p), 88, sur ? 23 : 27, 14);
-    const under = sur && html`<small style=${{ fontSize: Math.max(12, Math.min(18, Math.floor((86 / width(sur, 18)) * 18))) + 'px' }}>${sur}</small>`; // zoomed out: smaller than the name, but still readable at 50%
+    const sur = p.given ? p.surname : '', age = ageOf(p), last = sur && !p.surnameFirst, near = named(shortName(p), 84, 16, last && age ? 14 : 16, 11), mid = named(shortName(p), 88, sur ? 23 : 27, sur ? 18 : 27, 14);
+    const [room, most] = mid.lines.length > 1 ? [74, 14] : [82, 18], far = sur && html`<small style=${{ fontSize: Math.max(12, Math.min(most, Math.floor(room / width(sur, 1)))) + 'px' }}>${sur}</small>`, by = sur && html`<small style=${{ fontSize: Math.max(10, Math.min(12, Math.floor((near.lines.length > 1 ? 68 : 78) / width(sur, 1)))) + 'px' }}>${sur}</small>`, yrs = age && html`<small class="age">${age.short}</small>`; // zoomed out: smaller than the name, but still readable at 50%
     return html`<div class="node" data-node=${p.id} style=${{ width: w + 'px', height: h + 'px', opacity: o, transform: `translate(${x}px,${y}px)`, '--hue': hue }}>
       <button type="button" class=${'person' + (halo ? ' halo' : '')} aria-label=${fullName(p) + (age ? `, ${age.long}` : '')} onClick=${() => app.select(p.id)} onFocus=${(e) => app.focused(e, p.id)}>
         <span class="disc"></span>
-        ${(!only || only === 'near') && html`<span class="near">${p.surnameFirst && sur && html`<small>${sur}</small>`}<${Lines} f=${near} />${!p.surnameFirst && sur && html`<small>${sur}</small>`}${age && html`<small class="age">${age.short}</small>`}</span>`}
-        ${(!only || only === 'mid') && html`<span class="mid">${p.surnameFirst && under}<${Lines} f=${mid} />${!p.surnameFirst && under}</span>`}
+        ${(!only || only === 'near') && html`<span class="near"><${Middle} f=${near} over=${!last && by} under=${[last && by, yrs]} /></span>`}
+        ${(!only || only === 'mid') && html`<span class="mid"><${Middle} f=${mid} over=${!last && far} under=${last && far} /></span>`}
         ${(!only || only === 'far') && html`<span class="far">${initials(p)}</span>`}
       </button></div>`;
   }
@@ -132,7 +134,7 @@ const Search = ({ app, S }) => { const hits = app.hits(); return html`<div class
   ${hits.length ? html`<div class="list">${hits.slice(0, 80).map((p) => html`<button type="button" class="row" key=${p.id} onClick=${() => app.goTo(p.id)}><i style=${{ background: app.hue(p) }}></i><span><b>${fullName(p)}</b>${ageOf(p) && html`<span class="small">${ageOf(p).long}</span>`}</span></button>`)}</div>` : html`<p class="muted">Nobody matches that. Try part of a first name or surname.</p>`}
   ${hits.length > 80 && html`<p class="small">Showing 80 of ${hits.length}. Keep typing to narrow it down.</p>`}</div>`; };
 
-const Trees = ({ app, S }) => { const st = app.store; if (!st.id) return html`<div class="stack"><p class="muted">This is an invented family to try things on. Changes here aren’t saved.</p><button type="button" class="btn primary big" onClick=${app.leaveSample}>Start your own tree</button></div>`; return html`<div class="stack" style="gap:16px">
+const Trees = ({ app, S }) => { const st = app.store; return html`<div class="stack" style="gap:16px">
   ${S.files.length ? html`<${Files} app=${app} S=${S} />` : html`<p class="muted">${app.drive.signedIn ? 'Looking in Drive…' : 'Reconnect to Drive to see your other trees.'}</p>`}
   <div class="stack" style="gap:8px"><div class="two" style="gap:8px"><button type="button" class="btn" disabled=${S.busy} onClick=${app.chooseFile}>Import a .ged</button><button type="button" class="btn" disabled=${S.busy} onClick=${app.askNew}>New tree</button></div>${st.canEdit && html`<div class="two" style="gap:8px"><button type="button" class="btn" disabled=${S.busy} onClick=${app.askFix}>Fix names</button><button type="button" class="btn" disabled=${S.busy} onClick=${app.askRename}>Rename this file</button></div>`}</div>
   <div class="stack" style="gap:8px"><h2 class="label">Share ${st.title}</h2><p class="small">Share the file in Drive first, then send your family this link. Drive decides who can view and who can edit.</p>
@@ -148,18 +150,18 @@ const Rename = ({ app, S }) => html`<div class="stack"><label class="field">File
 const Fix = ({ app, S }) => { const { list, keep } = S.form; return html`<div>${list.map((n) => html`<label class="row" key=${n.id}><input type="checkbox" checked=${!keep[n.id]} onChange=${(e) => app.typed({ keep: { ...keep, [n.id]: !e.target.checked } })} /><span><b>${keep[n.id] ? n.from : n.to}</b><span class="small">${n.from}</span></span></label>`)}</div>`; };
 
 export const Sheet = ({ app, S }) => {
-  const k = S.sheet, t = app.tree, p = t && t.people.get({ add: S.addTo, edit: S.form.id }[k]), local = app.store && !app.store.id;
+  const k = S.sheet, t = app.tree, p = t && t.people.get({ add: S.addTo, edit: S.form.id }[k]);
   const [title, sub, Body, act, label] = {
     add: () => [`Add someone next to ${shortName(p)}`, 'Pick where they sit', Add, app.saveNew, `Add ${S.role}`],
-    edit: () => [`Edit ${shortName(p)}`, local ? 'Only in this sample' : `Saved to ${app.store.name} in Drive`, Edit, app.saveEdit, 'Save'],
+    edit: () => [`Edit ${shortName(p)}`, `Saved to ${app.store.name} in Drive`, Edit, app.saveEdit, 'Save'],
     search: () => ['Find a person', `${t.people.size} people in this tree`, Search],
-    files: () => [local ? 'Sample tree' : 'Your trees', local ? 'Not saved anywhere' : 'My Drive / family-tree', Trees],
+    files: () => ['Your trees', 'My Drive / family-tree', Trees],
     rename: () => ['Rename file', app.store.name, Rename, app.saveRename, S.busy ? 'Renaming…' : 'Rename'],
     fix: () => ['Fix names', `${S.form.list.length} ${S.form.list.length === 1 ? 'name' : 'names'}`, Fix, app.saveFix, 'Save'],
     new: () => ['Start with yourself', 'You can add everyone else from here', New, app.saveTree, S.busy ? 'Creating…' : 'Create tree']
   }[k]();
   return html`<section class="sheet" role="dialog" aria-label=${title} ref=${app.setSheet}>
-    <div class="grab" data-grab><div class="bar"></div><div class="head"><div><h2 class="h2 cut">${title}</h2><span class=${k === 'files' && !local ? 'mono' : 'small'}>${sub}</span></div><button type="button" class="bare" aria-label="Close" onClick=${app.closeSheet}><${Icon} i="close" /></button></div></div>
+    <div class="grab" data-grab><div class="bar"></div><div class="head"><div><h2 class="h2 cut">${title}</h2><span class=${k === 'files' ? 'mono' : 'small'}>${sub}</span></div><button type="button" class="bare" aria-label="Close" onClick=${app.closeSheet}><${Icon} i="close" /></button></div></div>
     <form style="display:contents" onSubmit=${(e) => { e.preventDefault(); if (act) act(); else if (document.activeElement) document.activeElement.blur(); }}>
       <div class="body" ref=${(el) => { app.sheetBody = el; }}><${Body} app=${app} S=${S} /></div>
       ${act && html`<div class="foot"><button type="button" class="btn big" onClick=${app.closeSheet}>Cancel</button><button type="submit" class="btn primary big" disabled=${S.busy}>${label}</button></div>`}
