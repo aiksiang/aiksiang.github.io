@@ -176,6 +176,7 @@ div:not(.with-sheet) > .toast.tree { top: calc(132px + env(safe-area-inset-top))
 .search input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: none; background: none; color: inherit; font: inherit; font-size: 16px; }
 .search:focus-within { outline: 2px solid var(--pc-indigo); outline-offset: 1px; }
 .picks { display: flex; flex-wrap: wrap; gap: 8px; } .picks .pill { max-width: 100%; }
+.ticks { gap: 0 18px; } .ticks .tick { font-size: 14px; font-weight: 400; color: var(--pc-ink); } .ticks .tick input { width: 18px; min-height: 0; height: 18px; padding: 0; accent-color: var(--pc-indigo); }
 .roles { position: relative; width: 100%; max-width: 340px; height: 224px; margin: 0 auto; }
 /* Each line runs from the circle's edge to its button's edge: both are 92px wide, buttons 44px high. */
 .roles > i { position: absolute; background: var(--pc-faint); }

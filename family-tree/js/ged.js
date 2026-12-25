@@ -206,7 +206,7 @@ export const ROLES = ['parent', 'partner', 'sibling', 'child'];
 export function placeFor(tree, id, role, fam) {
   const own = tree.fams.filter((f) => f.parents.includes(id)), from = tree.fams.find((f) => f.kids.includes(id));
   if (role === 'child') { const f = own.find((x) => x.id === fam) || own[0]; return f ? { fam: f.id } : {}; }
-  if (role === 'partner') return {}; // always a family of their own: children already here may not be theirs
+  if (role === 'partner') return {}; // a family of their own; `adopt` brings in the children who are theirs too
   if (role === 'parent') return from ? (from.parents.length < 2 ? { fam: from.id } : null) : {};
   if (role === 'sibling') return from ? { fam: from.id } : null;
   return null;
@@ -226,6 +226,26 @@ function slot(doc, fam, id) { // HUSB or WIFE: by sex where the file says, other
   return free.includes(want) ? want : free[0] || want;
 }
 
+// Makes `parent` the second parent of the listed children, who so far have only `lone`. Anyone else's children stay as they are.
+function adopt(doc, lone, parent, ids, newFam) {
+  const { fams } = read(doc), solo = fams.filter((f) => f.parents.length === 1 && f.parents[0] === lone), both = fams.find((f) => f.parents.includes(lone) && f.parents.includes(parent));
+  const theirs = (k) => ids.includes(k) && k !== parent && !fams.some((f) => f.kids.includes(k) && f.parents.some((p) => p !== lone));
+  const whole = !both && solo.find((f) => f.kids.length && f.kids.every(theirs)); let fam = record(doc, (both || whole || {}).id, 'FAM');
+  if (!fam) { fam = addRecord(doc, make(0, 'FAM', '', newFam)); link(doc, fam, lone, slot(doc, fam, lone)); }
+  if (!both) link(doc, fam, parent, slot(doc, fam, parent));
+  solo.filter((f) => f.id !== fam.xref).forEach((f) => {
+    const old = record(doc, f.id, 'FAM'), moving = f.kids.filter(theirs); if (!moving.length) return;
+    moving.forEach((k) => {
+      const child = record(doc, k, 'INDI'), up = all(child, 'FAMC').find((l) => l.value.trim() === f.id), down = all(old, 'CHIL').find((l) => l.value.trim() === k);
+      old.kids = old.kids.filter((l) => l !== down); if (up) set(up, fam.xref); // the line itself moves, with anything noted under it
+      if (down) fam.kids.splice(fam.kids.reduce((n, l, i) => (['HUSB', 'WIFE', 'CHIL'].includes(l.tag) ? i + 1 : n), 0), 0, down); else link(doc, fam, k, 'CHIL');
+    });
+    if (old.kids.every((l) => l.tag === 'CHAN' || (['HUSB', 'WIFE'].includes(l.tag) && l.value.trim() === lone))) { // nothing left to say
+      doc.roots = doc.roots.filter((r) => r !== old); const p = record(doc, lone, 'INDI'); p.kids = p.kids.filter((l) => !(l.tag === 'FAMS' && l.value.trim() === f.id));
+    }
+  });
+}
+
 // Returns false when the person it is about is no longer in the file.
 export function apply(doc, op) {
   if (op.type === 'add') {
@@ -233,6 +253,7 @@ export function apply(doc, op) {
     if (record(doc, op.id, 'INDI')) return true;
     const place = placeFor(read(doc), op.to, op.role, op.into); if (!place) return false;
     const indi = addRecord(doc, make(0, 'INDI', '', op.id)); writeName(indi, op.name);
+    if (op.role === 'partner') { adopt(doc, op.to, op.id, op.kids || [], op.fam); return true; }
     let fam = place.fam && record(doc, place.fam, 'FAM');
     if (!fam) {
       fam = addRecord(doc, make(0, 'FAM', '', op.fam));
@@ -247,6 +268,11 @@ export function apply(doc, op) {
   }
   const indi = record(doc, op.id, 'INDI'); if (!indi) return op.type === 'remove'; // already gone is as good as removed
   if (op.type === 'edit') { if (op.name) writeName(indi, op.name); if (op.birth) writeEvent(indi, 'BIRT', op.birth); if (op.death) writeEvent(indi, 'DEAT', op.death); return true; }
+  if (op.type === 'adopt') { // someone already in the tree becomes the second parent
+    if (!record(doc, op.parent, 'INDI') || !record(doc, op.lone, 'INDI')) return false;
+    const parents = read(doc).fams.filter((f) => f.kids.includes(op.id)).flatMap((f) => f.parents); if (parents.includes(op.parent)) return true;
+    if (parents.length !== 1 || parents[0] !== op.lone) return false; adopt(doc, op.lone, op.parent, [op.id, ...op.kids], op.fam); return true;
+  }
   if (op.type === 'rename') { writeName(indi, op.name); return true; }
   if (op.type === 'remove') {
     doc.roots = doc.roots.filter((r) => r !== indi);

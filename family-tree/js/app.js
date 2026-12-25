@@ -216,9 +216,16 @@ class App extends Component {
     return { surname: role === 'partner' ? '' : from.surname, surnameFirst: from.surnameFirst };
   }
   askAdd = () => { const to = this.state.open || (this.tree.people.size === 1 && this.tree.people.keys().next().value); if (!to) { this.say('Tap a person first, then add their relative'); return; } this.addNextTo(to); };
-  addNextTo(to) { this.show('add', 'full', { open: this.state.open && to, addTo: to, role: 'child', form: { given: '', into: null, ...this.guess(to, 'child') } }); }
+  addNextTo(to) { this.show('add', 'full', { open: this.state.open && to, addTo: to, role: 'child', form: { given: '', ...this.picks(to, 'child'), ...this.guess(to, 'child') } }); }
+  loose(id) { return kin(this.ix, id).children.filter((k) => kin(this.ix, k).parents.length === 1); } // children with no other parent yet
+  lone(id) { const { parents } = kin(this.ix, id); return parents.length === 1 ? parents[0] : null; }
+  known(id) { const p = this.lone(id); return p ? kin(this.ix, p).partners.filter((q) => q !== id) : []; } // who could be the missing parent
+  picks(to, role) { const k = role === 'parent' ? this.known(to) : []; return { into: null, skip: {}, who: k.length === 1 ? k[0] : null }; }
+  sharing(S = this.state) { // children the new or picked parent would be a parent of too
+    if (S.role === 'partner') return this.loose(S.addTo); return S.role === 'parent' && S.form.who ? this.loose(this.lone(S.addTo)).filter((k) => k !== S.addTo) : [];
+  }
   families(id) { return (this.ix.famsOf.get(id) || []).map((f) => ({ id: f.id, with: f.parents.find((p) => p !== id) })); } // one for each partner, and one for children with no other parent
-  setRole(role) { this.setState((s) => { const was = this.guess(s.addTo, s.role), touched = s.form.surname !== was.surname; return { role, form: touched ? s.form : { ...s.form, ...this.guess(s.addTo, role) } }; }); }
+  setRole(role) { this.setState((s) => { const was = this.guess(s.addTo, s.role), touched = s.form.surname !== was.surname; return { role, form: { ...s.form, ...this.picks(s.addTo, role), ...(touched ? {} : this.guess(s.addTo, role)) } }; }); }
   askEdit = () => this.editPerson(this.state.open);
   editPerson(id) {
     const p = this.tree.people.get(id), d = details(this.store.doc, p.id), was = { given: p.given, surname: p.surname, surnameFirst: p.surnameFirst, birthDate: fromGed(d.birth), dead: d.dead, deathDate: fromGed(d.death) };
@@ -241,9 +248,13 @@ class App extends Component {
     this.change(patch, view); return true;
   }
   saveNew = () => {
-    const name = this.named(); if (!name) return; const id = newId('I'), { addTo, role, form: { into } } = this.state;
+    const { addTo, role, form: { into, skip, who } } = this.state, kids = this.sharing().filter((k) => !skip[k]);
+    if (role === 'parent' && who) {
+      this.cam.dragged = false; if (this.edit({ type: 'adopt', id: addTo, lone: this.lone(addTo), parent: who, kids, fam: newId('F') }, { sheet: null, open: addTo, line: null }, () => this.focusOn(addTo))) this.say(`${fullName(this.tree.people.get(who))} added`); return;
+    }
+    const name = this.named(); if (!name) return; const id = newId('I');
     if (role === 'child' && !into && this.families(addTo).length > 1) { this.say('Pick the other parent first'); return; } this.cam.dragged = false;
-    if (this.edit({ type: 'add', id, fam: newId('F'), to: addTo, role, name, ...(role === 'child' && into ? { into } : {}) }, { sheet: null, open: id, line: null }, () => this.focusOn(id))) this.say(`${fullName(this.tree.people.get(id))} added`);
+    if (this.edit({ type: 'add', id, fam: newId('F'), to: addTo, role, name, ...(role === 'child' && into ? { into } : {}), ...(role === 'partner' ? { kids } : {}) }, { sheet: null, open: id, line: null }, () => this.focusOn(id))) this.say(`${fullName(this.tree.people.get(id))} added`);
   };
   saveEdit = () => { // sends only what was changed, so the rest stays as the file has it, even if someone else changes it meanwhile
     const f = this.state.form, { was, id } = f, name = this.named(); if (!name) return;
@@ -288,7 +299,7 @@ class App extends Component {
   sheetUp = () => { const g = this.pull; this.pull = null; if (!g || !g.on) return; const a = g.trail[0], b = g.trail[g.trail.length - 1], v = b.t > a.t ? (b.y - a.y) / (b.t - a.t) : 0, to = g.y + v * 180; if (to > g.base + this.cam.H * 0.22 && !this.unsaved()) this.closeSheet(); else if (this.state.sheet === 'files' && to < this.mid() / 2) this.setState({ snap: 'full' }, () => this.placeSheet(true)); else this.placeSheet(true); };
   unsaved() { // true, with a word about it, when closing the panel would lose something typed
     const { sheet, form: f, addTo, role } = this.state, typed = {
-      edit: () => Object.keys(f.was).some((k) => f[k] !== f.was[k]), add: () => f.given.trim() || f.into || f.surname !== this.guess(addTo, role).surname,
+      edit: () => Object.keys(f.was).some((k) => f[k] !== f.was[k]), add: () => f.given.trim() || f.into || Object.values(f.skip).some(Boolean) || f.surname !== this.guess(addTo, role).surname,
       new: () => f.given.trim() || f.surname.trim(), rename: () => f.file !== this.store.title, fix: () => Object.values(f.keep).some(Boolean)
     }[sheet];
     if (this.shutting || !typed || !typed()) return false; this.say('Save or cancel first'); return true;

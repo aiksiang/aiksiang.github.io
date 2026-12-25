@@ -77,16 +77,16 @@ export const Files = ({ app, S }) => html`<div class="list">${S.files.map((f) =>
 
 /* ---------- on the tree ---------- */
 const cache = new Map();
-const fitted = (s, w, max, min) => { const k = `${s}|${w}|${max}`; if (!cache.has(k)) { if (cache.size > 9000) cache.clear(); cache.set(k, fit(s, w, max, min)); } return cache.get(k); };
+const fitted = (s, w, max, min, single) => { const k = `${s}|${w}|${max}`; if (!cache.has(k)) { if (cache.size > 9000) cache.clear(); cache.set(k, fit(s, w, max, min, single)); } return cache.get(k); };
 const Lines = ({ f }) => f.lines.map((l) => html`<b style=${{ fontSize: f.size + 'px' }}>${l}</b>`);
-// The name sits on the circle's middle, whatever is above or below it. Two lines are kept smaller, to leave room for the rest, unless one line does as well.
-const named = (s, w, max, two, min) => { const f = fitted(s, w, max, min), one = Math.floor(w / width(s, 1)); return f.lines.length < 2 || f.size <= two ? f : one >= two ? { size: one, lines: [s] } : { ...f, size: two }; };
+// The name sits on the circle's middle, whatever is above or below it. One line there can be the widest. Two are kept smaller, to leave room for the rest.
+const named = (s, w, max, two, min, single) => { const f = fitted(s, 92, max, min, single); return f.lines.length < 2 ? f : fitted(s, w, two, min, single); };
 const Middle = ({ f, over, under }) => html`<span>${over}</span><span><${Lines} f=${f} /></span><span>${under}</span>`;
 export class Person extends Component {
   shouldComponentUpdate(n) { const p = this.props; return ['x', 'y', 'w', 'h', 'o', 'hue', 'halo', 'only', 'p'].some((k) => n[k] !== p[k]); }
   render({ app, p, x, y, w, h, o, hue, halo, only }) {
-    const sur = p.given ? p.surname : '', age = ageOf(p), last = sur && !p.surnameFirst, near = named(shortName(p), 84, 16, last && age ? 14 : 16, 11), mid = named(shortName(p), 88, sur ? 23 : 27, sur ? 18 : 27, 14);
-    const [room, most] = mid.lines.length > 1 ? [74, 14] : [82, 18], far = sur && html`<small style=${{ fontSize: Math.max(12, Math.min(most, Math.floor(room / width(sur, 1)))) + 'px' }}>${sur}</small>`, by = sur && html`<small style=${{ fontSize: Math.max(10, Math.min(12, Math.floor((near.lines.length > 1 ? 68 : 78) / width(sur, 1)))) + 'px' }}>${sur}</small>`, yrs = age && html`<small class="age">${age.short}</small>`; // zoomed out: smaller than the name, but still readable at 50%
+    const sur = p.given ? p.surname : '', age = ageOf(p), last = sur && !p.surnameFirst, near = named(shortName(p), 84, 16, last && age ? 14 : 16, 11, 12), mid = named(shortName(p), 88, sur ? 23 : 27, sur ? 18 : 27, 14, 14);
+    const [room, most] = mid.lines.length > 1 ? [74, 14] : [82, Math.min(18, mid.size - 2)], far = sur && html`<small style=${{ fontSize: Math.max(12, Math.min(most, Math.floor(room / width(sur, 1)))) + 'px' }}>${sur}</small>`, by = sur && html`<small style=${{ fontSize: Math.max(10, Math.min(12, Math.floor((near.lines.length > 1 ? 68 : 78) / width(sur, 1)))) + 'px' }}>${sur}</small>`, yrs = age && html`<small class="age">${age.short}</small>`; // zoomed out: smaller than the name, but still readable at 50%
     return html`<div class="node" data-node=${p.id} style=${{ width: w + 'px', height: h + 'px', opacity: o, transform: `translate(${x}px,${y}px)`, '--hue': hue }}>
       <button type="button" class=${'person' + (halo ? ' halo' : '')} aria-label=${fullName(p) + (age ? `, ${age.long}` : '')} onClick=${() => app.select(p.id)} onFocus=${(e) => app.focused(e, p.id)}>
         <span class="disc"></span>
@@ -115,12 +115,13 @@ const NameFields = ({ app, S }) => { const f = S.form, both = f.given.trim() && 
   ${both && html`<div class="field" role="group" aria-label="Write it as">Write it as<div class="seg">${[false, true].map((first) => html`<button type="button" class="cut" aria-pressed=${String(!!f.surnameFirst === first)} onClick=${() => app.typed({ surnameFirst: first })}>${(first ? [f.surname, f.given] : [f.given, f.surname]).map((s) => s.trim()).join(' ')}</button>`)}</div></div>`}`; };
 
 const ROLE = { parent: ['Parent', '50%', 0], sibling: ['Sibling', '46px', 90], partner: ['Partner', 'calc(100% - 46px)', 90], child: ['Child', '50%', 180] };
-const Add = ({ app, S }) => { const p = app.tree.people.get(S.addTo), fams = app.families(S.addTo), f = fitted(shortName(p), 72, 15, 10); return html`<div class="stack" style="gap:20px">
+const Add = ({ app, S }) => { const p = app.tree.people.get(S.addTo), fams = app.families(S.addTo), known = S.role === 'parent' ? app.known(S.addTo) : [], sharing = app.sharing(S), called = (id) => shortName(app.tree.people.get(id)), f = fitted(shortName(p), 72, 15, 10); return html`<div class="stack" style="gap:20px">
   <div class="roles" role="group" aria-label="How are they related">
     <span style=${{ '--hue': app.hue(p) }}><${Lines} f=${f} /></span>
     ${Object.keys(ROLE).map((k) => html`<i class=${k} key=${'to-' + k} aria-hidden="true"></i>`)}
     ${Object.entries(ROLE).map(([k, [t, x, y]]) => html`<button type="button" class="pill" key=${k} aria-pressed=${String(S.role === k)} disabled=${!app.canAdd(k)} style=${{ left: x, top: y + 'px' }} onClick=${() => app.setRole(k)}>${t}</button>`)}</div>
-  <div class="stack">${S.role === 'child' && fams.length > 1 && html`<div class="field" role="group" aria-label="Other parent">Other parent<div class="picks">${fams.map((x) => html`<button type="button" class="pill cut" key=${x.id} aria-pressed=${String(S.form.into === x.id)} onClick=${() => app.typed({ into: x.id })}>${x.with ? shortName(app.tree.people.get(x.with)) : 'Not known'}</button>`)}</div></div>`}<${NameFields} app=${app} S=${S} />${!app.canAdd('sibling') && html`<p class="small">To add a brother or sister, add a parent first.</p>`}</div></div>`; };
+  <div class="stack">${S.role === 'child' && fams.length > 1 && html`<div class="field" role="group" aria-label="Other parent">Other parent<div class="picks">${fams.map((x) => html`<button type="button" class="pill cut" key=${x.id} aria-pressed=${String(S.form.into === x.id)} onClick=${() => app.typed({ into: x.id })}>${x.with ? shortName(app.tree.people.get(x.with)) : 'Not known'}</button>`)}</div></div>`}${known.length > 0 && html`<div class="picks" role="group" aria-label="Who">${[...known, null].map((id) => html`<button type="button" class="pill cut" key=${id || 'new'} aria-pressed=${String(S.form.who === id)} onClick=${() => app.typed({ who: id })}>${id ? called(id) : 'Someone new'}</button>`)}</div>`}
+    ${!S.form.who && html`<${NameFields} app=${app} S=${S} />`}${sharing.length > 0 && html`<div class="field" role="group" aria-label="Also parent of">Also parent of<div class="picks ticks">${sharing.map((id) => html`<label class="tick" key=${id}><input type="checkbox" checked=${!S.form.skip[id]} onChange=${(e) => app.typed({ skip: { ...S.form.skip, [id]: !e.target.checked } })} />${called(id)}</label>`)}</div></div>`}${!app.canAdd('sibling') && html`<p class="small">To add a brother or sister, add a parent first.</p>`}</div></div>`; };
 
 const DateField = ({ app, S, k, label }) => html`<label class="field">${label}<input id=${k} type="text" autocomplete="off" autocapitalize="off" enterkeyhint="done" placeholder="14 Feb 1934" value=${S.form[k]} onInput=${(e) => app.typed({ [k]: e.target.value })} /></label>`;
 const Edit = ({ app, S }) => { const p = app.tree.people.get(S.form.id); return html`<div class="stack"><${NameFields} app=${app} S=${S} />
