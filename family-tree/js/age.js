@@ -21,7 +21,7 @@ function between(a, b) {
   return { months: a.m && b.m ? (b.y - a.y) * 12 + b.m - a.m - (a.d && b.d && b.d < a.d ? 1 : 0) : (b.y - a.y) * 12, sure, fine: !!(a.m && b.m) };
 }
 
-// `short` goes in the circle, `long` on the card. Null when the file doesn't say enough.
+// `short` goes in the circle, `long` in the details. Null when the file doesn't say enough.
 export function ageOf({ born, died, dead }, now = new Date()) {
   const today = { y: now.getFullYear(), m: now.getMonth() + 1, d: now.getDate(), rough: false };
   if (dead) {

@@ -6,7 +6,7 @@ export const easeInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3
 const MAX = 2.2;
 
 export class Camera {
-  // host: box() of the tree, minZoom(), draw(cam), tapped() on empty space, touched() when a gesture starts, frame(now) for other animation
+  // host: box(z) the tree fills, minZoom(), draw(cam), tapped() on empty space, touched() when a gesture starts, frame(now) for other animation
   constructor(host) {
     this.host = host; this.x = 0; this.y = 0; this.z = 1; this.W = 390; this.H = 844;
     this.points = new Map(); this.trail = []; this.dragged = false;
@@ -49,8 +49,8 @@ export class Camera {
     const wx = (cx - a.x) / a.z + ((cx - b.x) / b.z - (cx - a.x) / a.z) * k, wy = (cy - a.y) / a.z + ((cy - b.y) / b.z - (cy - a.y) / a.z) * k;
     this.put({ z, x: cx - wx * z, y: cy - wy * z }); return true;
   }
-  limit(c, give) { // the middle of the screen stays over the tree; past that the drag goes heavy
-    const b = this.host.box(), cx = this.W / 2, cy = this.H / 2, k = (v, lo, hi) => (v < lo ? lo + (v - lo) * give : v > hi ? hi + (v - hi) * give : v);
+  limit(c, give, b = this.host.box(c.z)) { // the middle of the screen stays over the tree; past that the drag goes heavy
+    const cx = this.W / 2, cy = this.H / 2, k = (v, lo, hi) => (v < lo ? lo + (v - lo) * give : v > hi ? hi + (v - hi) * give : v);
     return { z: c.z, x: k(c.x, cx - b.x1 * c.z, cx - b.x0 * c.z), y: k(c.y, cy - b.y1 * c.z, cy - b.y0 * c.z) };
   }
   zoomAt(px, py, z, ms) { const z1 = clamp(z, this.host.minZoom(), MAX), k = z1 / this.z; this.to(this.limit({ z: z1, x: px - (px - this.x) * k, y: py - (py - this.y) * k }, 0), ms); }

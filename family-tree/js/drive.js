@@ -1,9 +1,8 @@
 // Google sign-in and Drive.
 //
-// It asks in two steps. Signing in gives only a name and email. Drive is asked for later, from
-// the intro page, and only as drive.file: the app can see files it made itself, or files the
-// person picks in Google's own file picker. Nothing else in their Drive.
-const BASIC = 'openid email profile';
+// It asks for one thing, drive.file: the app can see files it made itself, or files the person
+// picks in Google's own file picker. Nothing else in their Drive. That also gives the account's
+// email, so the basic profile isn't asked for.
 const SCOPE = 'https://www.googleapis.com/auth/drive.file';
 const API = 'https://www.googleapis.com/drive/v3', UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
 const FOLDER = 'application/vnd.google-apps.folder', GED = 'application/x-gedcom';
@@ -11,6 +10,7 @@ const FIELDS = 'id,name,mimeType,modifiedTime,md5Checksum,trashed,ownedByMe,owne
 export const FOLDER_NAME = 'family-tree';
 
 // kind: 'signin' (needs a new sign-in), 'account' (they chose a different one), 'left' (signed out meanwhile), 'offline', 'declined', 'closed', 'blocked', 'missing', 'denied', 'off' (the Drive API isn't on for the app), 'busy', 'other'
+export const isGed = (f) => /\.ged(com)?$/i.test(f.name);
 export class DriveError extends Error { constructor(kind, message = kind) { super(message); this.kind = kind; } }
 
 const scripts = {};
@@ -28,9 +28,7 @@ export class Drive {
   stored() { try { return JSON.parse(this.storage.getItem('ft.google') || 'null'); } catch { return null; } }
   get configured() { return !!this.config.clientId; }
   get signedIn() { return this.known && this.session.until > Date.now(); } // and Drive can be reached
-  get known() { return !!this.session && !!this.session.drive; } // has given Drive access before
-  get greeted() { return !!this.session && !this.session.drive; } // signed in, Drive not given yet
-  get name() { return (this.session && this.session.name) || ''; }
+  get known() { return !!this.session && !!this.session.drive; } // has signed in before. Older versions kept a sign-in without Drive, which doesn't count
   get email() { return (this.session && this.session.email) || ''; }
   get who() { return (this.session && this.session.who) || ''; } // Drive's own id for the account
   remember(patch, era = this.era) { if (era !== this.era) return; this.session = { ...this.session, ...patch }; try { this.storage.setItem('ft.google', JSON.stringify(this.session)); this.kept = true; } catch { this.kept = false; /* private mode */ } }
@@ -45,27 +43,25 @@ export class Drive {
   /* ---------- sign-in ---------- */
   // Has to be loaded before the tap: browsers only allow a sign-in window straight from a tap.
   prepare() { return load('https://accounts.google.com/gsi/client'); }
-  // Without `drive` it asks only who they are. Google adds what they allowed before, so someone
-  // who has given Drive access already gets it back in the same step.
-  signIn({ drive = true, choose = false } = {}) {
+  // `fresh` starts over with whichever account they choose. Otherwise it has to be the one signed in before.
+  signIn({ fresh = false, choose = false } = {}) {
     if (this.asking) return this.asking;
     const g = window.google && window.google.accounts && window.google.accounts.oauth2;
     if (!g) { this.prepare().catch(() => {}); return Promise.reject(new DriveError(navigator.onLine === false ? 'offline' : 'blocked')); }
     const era = this.era, asking = new Promise((ok, no) => {
       const client = g.initTokenClient({
-        client_id: this.config.clientId, scope: drive ? SCOPE : BASIC,
+        client_id: this.config.clientId, scope: SCOPE,
         callback: (r) => {
           if (era !== this.era) return no(new DriveError('left'));
-          if (r.error) return no(new DriveError(r.error !== 'access_denied' ? 'other' : drive ? 'declined' : 'closed', r.error_description || r.error));
-          const given = g.hasGrantedAllScopes(r, SCOPE);
-          if (drive && !given) return no(new DriveError('declined'));
-          ok({ drive: given, token: r.access_token, until: Date.now() + (Number(r.expires_in) - 60) * 1000 });
+          if (r.error) return no(new DriveError(r.error === 'access_denied' ? 'declined' : 'other', r.error_description || r.error));
+          if (!g.hasGrantedAllScopes(r, SCOPE)) return no(new DriveError('declined'));
+          ok({ drive: true, token: r.access_token, until: Date.now() + (Number(r.expires_in) - 60) * 1000 });
         },
         error_callback: (e) => no(new DriveError(e.type === 'popup_closed' ? 'closed' : e.type === 'popup_failed_to_open' ? 'blocked' : 'other', e.message))
       });
       client.requestAccessToken({ prompt: choose ? 'select_account' : '', ...(!choose && this.email ? { login_hint: this.email } : {}) });
     }).then(async (got) => {
-      if (!drive) { this.folderId = null; Object.assign(got, { email: '', name: '', who: '' }); } // may be someone else now
+      if (fresh) { this.folderId = null; Object.assign(got, { email: '', who: '' }); } // may be someone else now
       else if (this.who) { // reconnecting: the open tree and its waiting edits are this account's, so nobody else's will do
         const { user } = await this.query('about', { fields: 'user(permissionId)' }, got.token);
         if (era === this.era && user.permissionId !== this.who) throw new DriveError('account');
@@ -94,10 +90,6 @@ export class Drive {
   }
   query(path, params, token) { return this.call(`${API}/${path}?${new URLSearchParams(params)}`, { token }); }
 
-  async profile() { // name and email, which need no Drive access
-    const era = this.era, r = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', { headers: { Authorization: 'Bearer ' + this.session.token } });
-    if (r.ok) { const { email = '', name = '', given_name: given = '' } = await r.json(); this.remember({ email, name: given || name }, era); }
-  }
   async whoami() { const era = this.era, { user } = await this.query('about', { fields: 'user(emailAddress,permissionId)' }); this.remember({ email: user.emailAddress, who: user.permissionId }, era); return user.emailAddress; }
 
   // Finds the family-tree folder, or makes it. It carries a private mark, so renaming or moving it is fine.
@@ -114,7 +106,7 @@ export class Drive {
       const r = await this.query('files', { q: `trashed=false and mimeType!='${FOLDER}'`, fields: `nextPageToken,files(${FIELDS})`, orderBy: 'modifiedTime desc', pageSize: 100, ...(pageToken ? { pageToken } : {}) });
       out.push(...r.files); pageToken = r.nextPageToken;
     } while (pageToken);
-    return out.filter((f) => /\.ged(com)?$/i.test(f.name));
+    return out.filter(isGed);
   }
   info(id) { return this.query('files/' + encodeURIComponent(id), { fields: FIELDS, supportsAllDrives: true }); }
   read(id) { return this.call(`${API}/files/${encodeURIComponent(id)}?alt=media&supportsAllDrives=true`, { raw: true }); }
@@ -126,18 +118,28 @@ export class Drive {
   write(id, text) { return this.call(`${UPLOAD}/files/${encodeURIComponent(id)}?uploadType=media&supportsAllDrives=true&fields=${encodeURIComponent(FIELDS)}`, { method: 'PATCH', headers: { 'Content-Type': GED }, body: new Blob([text]) }); }
   rename(id, name) { return this.call(`${API}/files/${encodeURIComponent(id)}?supportsAllDrives=true&fields=${encodeURIComponent(FIELDS)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) }); }
 
+  // The file's own page in Drive, as the account signed in here. Without permission, it's where Google offers to ask the owner.
+  page(id) { return `https://drive.google.com/file/d/${encodeURIComponent(id)}/view${this.email ? `?${new URLSearchParams({ authuser: this.email })}` : ''}`; }
+
   /* ---------- Google's file picker ---------- */
-  // Shows one shared file for the person to pick: that is what gives the app access to it. Resolves with its id, or null.
+  // Shows one shared file, or all of theirs, for the person to pick from. Picking is what gives the app access,
+  // and only to that file. Resolves with its id and name, or null if they cancel.
   async pick(fileId) {
     if (!this.signedIn) throw new DriveError('signin');
     await load('https://apis.google.com/js/api.js');
     await new Promise((callback, onerror) => window.gapi.load('picker', { callback, onerror: () => onerror(new DriveError('offline')) }));
     const { DocsView, DocsViewMode, PickerBuilder, Action, ViewId } = window.google.picker;
-    return new Promise((ok) => {
+    let picker, leave; // Google's own errors stay inside its window, with no way out of it, so Escape or a tap beside it closes it
+    return new Promise((ok, no) => {
+      leave = (e) => { if (e.key === 'Escape' || (e.type === 'click' && e.target.closest('.picker-dialog-bg'))) { picker.setVisible(false); ok(null); } };
+      document.addEventListener('keydown', leave); document.addEventListener('click', leave, true);
+      const list = () => new DocsView(ViewId.DOCS).setMode(DocsViewMode.LIST), named = (v, label) => { v.setLabel(label); return v; };
       const b = new PickerBuilder().setOAuthToken(this.session.token).setDeveloperKey(this.config.apiKey).setAppId(this.config.clientId.split('-')[0]).setOrigin(location.origin).setMaxItems(1)
-        .setTitle('Choose this file to open it').setSize(Math.min(innerWidth - 16, 1050), Math.min(innerHeight - 16, 650))
-        .setCallback((d) => { if (d.action === Action.PICKED) ok(d.docs[0].id); else if (d.action === Action.CANCEL || d.action === Action.ERROR) ok(null); });
-      b.addView(new DocsView(ViewId.DOCS).setMode(DocsViewMode.LIST).setFileIds(fileId)).build().setVisible(true);
-    });
+        .setTitle(fileId ? 'Choose this file to open it' : 'Choose a .ged file').setSize(Math.min(innerWidth - 16, 1050), Math.min(innerHeight - 16, 650))
+        .setCallback((d) => { if (d.action === Action.PICKED) ok(d.docs[0]); else if (d.action === Action.CANCEL) ok(null); else if (d.action === Action.ERROR) no(new DriveError('other', 'Google’s file window didn’t work')); });
+      if (fileId) b.addView(list().setFileIds(fileId));
+      else b.addView(named(list().setQuery('.ged'), '.ged files')).addView(named(list().setIncludeFolders(true).setOwnedByMe(true), 'My Drive')); // the second is for when the search misses one
+      picker = b.build(); picker.setVisible(true);
+    }).finally(() => { document.removeEventListener('keydown', leave); document.removeEventListener('click', leave, true); });
   }
 }

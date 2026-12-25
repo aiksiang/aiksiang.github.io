@@ -1,27 +1,27 @@
 import { html, render, Component } from './vendor/preact-htm.js';
 import config from '../config.js';
-import { Drive } from './drive.js';
+import { Drive, isGed } from './drive.js';
 import { Store, titleOf } from './store.js';
 import { Camera, clamp, easeOut, easeInOut } from './camera.js';
 import { layout, CELL, couplePath, childPath } from './layout.js';
 import { index, kin } from './relate.js';
-import { decode, parse, serialize, read, details, blank, newId, placeFor, namesToFix, fullName, shortName, NotGedcom } from './ged.js';
+import { serialize, read, details, blank, newId, placeFor, fullName, shortName, NotGedcom } from './ged.js';
 import { ageOf, readDate } from './age.js';
 import { toGed, fromGed } from './dates.js';
-import { SignIn, Intro, Setup, Shared, Person, Card, CardBody, Sheet, Icon } from './views.js';
+import { SignIn, Setup, Shared, Person, Details, Sheet, Icon } from './views.js';
 
-const CARD = 304, BIG = 400; // past this many people, only what's on screen is drawn
+const BOX = 304, BESIDE = 12, BIG = 400; // past this many people, only what's on screen is drawn
 const HUES = ['06', '16', '12', '10', '18', '08'].map((n) => `var(--pc-cat-${n})`), OTHER = 'var(--pc-cat-20)';
 const EMPTY = { given: '', surname: '', surnameFirst: false };
 const storage = (() => { try { localStorage.setItem('ft.test', '1'); localStorage.removeItem('ft.test'); return localStorage; } catch { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, v), removeItem: (k) => m.delete(k), key: (i) => [...m.keys()][i] ?? null, get length() { return m.size; } }; } })();
 const SVG = (d) => d || 'M0 0';
 
 class App extends Component {
-  state = { stage: 'start', step: 0, trouble: '', troubleText: '', files: [], made: false, shared: '', busy: false, open: null, line: null, sheet: null, snap: 'full', role: 'child', addTo: null, form: EMPTY, q: '', hint: '', toast: '', sure: false, wide: false };
+  state = { stage: 'start', step: 0, trouble: '', declined: false, files: [], made: false, shared: '', busy: false, open: null, sheet: null, snap: 'full', role: 'child', addTo: null, form: EMPTY, hint: '', toast: '', sure: false, wide: false };
   timers = {};
   drive = new Drive(config, storage);
   store = new Store(this.drive, storage, (note) => this.stored(note), layout);
-  cam = new Camera({ box: () => this.L.box, minZoom: () => Math.min(0.5, this.fitting().z * 0.75), draw: () => this.draw(), frame: (now) => this.frame(now), touched: () => { if (this.state.hint) this.setState({ hint: '' }); }, tapped: () => (this.state.sheet ? this.leaveSheet() : this.closeCard()) });
+  cam = new Camera({ box: (z) => this.roam(z), minZoom: () => Math.min(0.5, this.fitting().z * 0.75), draw: () => this.draw(), frame: (now) => this.frame(now), touched: () => { if (this.state.hint) this.setState({ hint: '' }); }, tapped: () => (this.state.sheet ? this.leaveSheet() : this.closeDetails()) });
 
   /* ---------- starting up ---------- */
   componentDidMount() {
@@ -31,13 +31,13 @@ class App extends Component {
     window.addEventListener('storage', (e) => { if (e.key === 'ft.google' || e.key === null) this.heed(); });
     window.addEventListener('online', () => this.store.refresh());
     window.addEventListener('hashchange', () => { const id = this.sharedId(); if (id) this.arrive(id); });
-    window.addEventListener('keydown', (e) => { if (e.key === 'Escape') { if (this.state.sheet) this.leaveSheet(); else this.closeCard(); } if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z' && this.canUndo) { e.preventDefault(); this.undo(); } });
+    window.addEventListener('keydown', (e) => { if (e.key === 'Escape') { if (this.state.sheet) this.leaveSheet(); else this.closeDetails(); } const k = (e.ctrlKey || e.metaKey) && !e.altKey && this.canStep ? e.key.toLowerCase() : ''; if (k === 'z') { e.preventDefault(); if (e.shiftKey) this.redo(); else this.undo(); } else if (k === 'y' && e.ctrlKey && !e.shiftKey) { e.preventDefault(); this.redo(); } });
     window.addEventListener('beforeunload', (e) => { if (this.store.unkept) e.preventDefault(); });
     if (this.drive.configured) this.drive.prepare().catch(() => {});
     const shared = this.sharedId(), last = storage.getItem('ft.last');
     if (shared) this.arrive(shared);
     else if (last && this.drive.known && this.store.openRemembered(last) && this.reopen()) { if (this.drive.signedIn) { this.store.refresh(); this.listFiles(); } else this.store.set('signin'); } else if (this.drive.signedIn) this.setup();
-    else this.setState({ stage: this.front });
+    else this.setState({ stage: 'signin' });
   }
   reopen() { // a tree that can't be drawn must not keep the app from starting
     try { this.enter(); return true; } catch { this.store.close(); this.tree = this.L = null; storage.removeItem('ft.last'); return false; }
@@ -45,39 +45,29 @@ class App extends Component {
   heed() { // signing out in one tab signs out the others too
     const did = this.drive.heed(); if (did === 'left') this.leave(); else if (did === 'other') location.reload(); return !!did;
   }
-  get front() { return this.drive.greeted ? 'intro' : 'signin'; }
   sharedId() { const m = /^#open=([\w-]{10,})$/.exec(location.hash); return m ? m[1] : ''; }
-  arrive(id) { this.setState({ shared: id }); if (this.drive.signedIn) this.openShared(id); else this.setState({ stage: this.front }); }
+  arrive(id) { this.setState({ shared: id }); if (this.drive.signedIn) this.openShared(id); else this.setState({ stage: 'signin' }); }
   later(k, ms, f) { clearTimeout(this.timers[k]); this.timers[k] = setTimeout(f, ms); }
   say(toast, ms = 3200) { this.setState({ toast }); this.later('toast', ms, () => this.setState({ toast: '' })); }
   measure() { const c = this.cam; c.W = this.root.clientWidth || innerWidth; c.H = this.root.clientHeight || innerHeight; this.wide = c.W >= 820; if (this.wide !== this.state.wide) this.setState({ wide: this.wide }); }
-  resized() { const c = this.cam, { W, H } = c, { open, sheet } = this.state; this.measure(); if (W === c.W && H === c.H) return; c.x += (c.W - W) / 2; c.y += (c.H - H) / 2; if (this.L) this.draw(); this.placeSheet(false); if (open && !sheet && this.L) { this.forceUpdate(); if (W !== c.W) this.cam.to(this.focusOn(open, clamp(c.z, 1, 1.25))); } }
+  resized() { const c = this.cam, { W, H } = c, { open, sheet } = this.state; this.measure(); if (W === c.W && H === c.H) return; c.x += (c.W - W) / 2; c.y += (c.H - H) / 2; if (this.L) this.draw(); this.placeSheet(false); if (open && !sheet && this.L) { this.forceUpdate(); this.cam.to(this.toTop(open)); } }
 
   /* ---------- Google ---------- */
-  signIn = async (choose = false) => { // who they are, then the intro page; straight on if Drive was allowed before
-    const asked = this.drive.signIn({ drive: false, choose }); this.setState({ busy: true });
-    try { await asked; this.store.close(); await this.drive.profile().catch(() => {}); } catch (e) { this.setState({ busy: false }); this.say(this.why(e)); return; }
-    this.setState({ busy: false }); if (this.drive.signedIn) await this.setup(); else this.setState({ stage: 'intro', toast: '' });
-  };
-  allowDrive = async () => {
-    const asked = this.drive.signIn(); this.setState({ busy: true }); // asked first: the window has to come straight from the tap
-    try { await asked; } catch (e) {
-      this.setState({ busy: false });
-      if (e.kind === 'declined') this.setState({ stage: 'setup', step: 1, trouble: 'declined', files: [], toast: '' });
-      else this.say(this.why(e)); return;
-    }
-    this.setState({ busy: false }); await this.setup();
+  signIn = async (choose = false) => {
+    const asked = this.drive.signIn({ fresh: true, choose }); this.setState({ busy: true, declined: false }); // asked first: the window has to come straight from the tap
+    try { await asked; } catch (e) { this.setState({ busy: false }); if (e.kind === 'declined') this.setState({ stage: 'signin', declined: true, toast: '' }); else this.say(this.why(e)); return; }
+    this.store.close(); this.setState({ busy: false }); await this.setup();
   };
   reconnect = async () => { const asked = this.drive.signIn(); try { await asked; this.store.refresh(); this.listFiles(); } catch (e) { this.say(this.why(e)); } };
   why(e) { if (e.kind === 'left') return ''; return { account: `That’s a different account. Choose ${this.drive.email || 'the one you signed in with'}.`, big: 'That tree is too big to open here.', offline: 'No connection. Try again when you’re online.', closed: 'Sign-in was closed before it finished.', blocked: 'The sign-in window was blocked. Allow pop-ups for this page, then try again.', declined: 'Drive access wasn’t given.', busy: 'Drive is busy. Try again in a moment.', signin: 'Sign in again to reach Drive.', missing: 'That file isn’t in Drive any more, or isn’t shared with this account.', off: 'The Google Drive API isn’t turned on for this app’s Google project. Whoever set the app up can turn it on in Google Cloud.', denied: 'This account isn’t allowed to open that file.' }[e.kind] || (e instanceof NotGedcom ? e.message : `Something went wrong${e.message ? `: ${e.message}` : ''}`); }
   setup = async () => {
-    this.setState({ stage: 'setup', step: 1, trouble: '', files: [], sheet: null, toast: '' });
+    this.setState({ stage: 'setup', step: 0, trouble: '', files: [], sheet: null, toast: '' });
     try {
-      await this.drive.whoami(); this.setState({ step: 2 });
-      const { made } = await this.drive.folder(); this.setState({ step: 3, made });
-      const files = await this.drive.list(); this.setState({ step: 4, files });
+      await this.drive.whoami(); this.setState({ step: 1 });
+      const { made } = await this.drive.folder(); this.setState({ step: 2, made });
+      const files = await this.drive.list(); this.setState({ step: 3, files });
       if (this.state.shared) await this.openShared(this.state.shared); else if (files.length === 1) await this.open(files[0].id);
-    } catch (e) { if (e.kind !== 'left') this.setState(e.kind === 'signin' ? { stage: 'signin' } : { trouble: e.kind === 'declined' ? 'declined' : 'other', troubleText: this.why(e) }); }
+    } catch (e) { if (e.kind !== 'left') this.setState(e.kind === 'signin' || e.kind === 'declined' ? { stage: 'signin', declined: e.kind === 'declined' } : { trouble: this.why(e) }); }
   };
   async listFiles() { try { this.setState({ files: await this.drive.list() }); } catch { /* the sheet says how to reconnect */ } }
   async work(f) { if (this.state.busy) return; this.setState({ busy: true }); try { return await f(); } catch (e) { this.say(this.why(e)); if (e.kind === 'signin' && this.state.stage !== 'tree') this.setState({ stage: 'signin' }); } finally { this.setState({ busy: false }); } }
@@ -87,9 +77,10 @@ class App extends Component {
   };
   doneSharing() { this.setState({ shared: '' }); if (this.sharedId()) history.replaceState(null, '', location.pathname + location.search); }
   skipShared = () => { this.state.shared = ''; this.doneSharing(); this.setup(); };
-  pick = (fileId) => this.work(async () => { if (!this.drive.signedIn) await this.drive.signIn(); const id = await this.drive.pick(fileId); if (!id) return; await this.store.open(id); this.doneSharing(); this.enter(); this.listFiles(); });
-  chooseFile = () => { this.input.value = ''; this.input.click(); };
-  imported = (e) => { const file = e.target.files[0]; if (!file) return; const asked = this.drive.signedIn ? null : this.drive.signIn(); this.work(async () => { const text = serialize(parse(decode(await file.arrayBuffer()))); if (asked) await asked; await this.store.create(/\.ged(com)?$/i.test(file.name) ? file.name : file.name.replace(/\.\w+$/, '') + '.ged', text); this.enter(); this.listFiles(); }); };
+  pick = (fileId) => this.work(async () => { // the one shared by link, or any .ged in their Drive
+    if (!this.drive.signedIn) await this.drive.signIn(); const file = await this.drive.pick(fileId); if (!file) return; if (!fileId && !isGed(file)) { this.say('That isn’t a .ged file'); return; }
+    await this.store.open(file.id); this.doneSharing(); this.enter(); this.listFiles();
+  });
   askNew = () => this.show('new', 'full', { form: EMPTY });
   saveTree = () => {
     const f = this.named(); if (!f) return; const asked = this.drive.signedIn ? null : this.drive.signIn();
@@ -97,11 +88,6 @@ class App extends Component {
       if (asked) await asked; const { doc, id } = blank(f), p = read(doc).people.get(id), base = p.surname ? `${p.surname} family` : `${p.given}’s family`, taken = new Set(this.state.files.map((x) => x.name.toLowerCase())); let name = base; for (let n = 2; taken.has(name.toLowerCase() + '.ged'); n++) name = `${base} ${n}`;
       await this.store.create(name + '.ged', serialize(doc)); this.enter(); this.listFiles();
     });
-  };
-  askFix = () => { const list = namesToFix(this.store.doc); if (list.length) this.show('fix', 'full', { form: { list, keep: {} } }); else this.say('No names to fix'); };
-  saveFix = () => { // one edit for all of them
-    const { list, keep } = this.state.form, ids = (kept) => list.filter((n) => !!keep[n.id] === kept).map((n) => n.id), split = ids(false);
-    if (this.edit({ type: 'names', split, keep: ids(true) }, { sheet: null }, null)) this.say(split.length ? `${split.length} ${split.length === 1 ? 'name' : 'names'} fixed` : 'Names kept');
   };
   askRename = () => this.show('rename', 'full', { form: { file: this.store.title } });
   saveRename = () => {
@@ -120,14 +106,14 @@ class App extends Component {
   };
   leave() {
     this.drive.forget(); this.store.leave(); Array.from({ length: storage.length }, (_, i) => storage.key(i)).filter((k) => k && k.startsWith('ft.')).forEach((k) => storage.removeItem(k));
-    this.tree = null; this.setState({ stage: 'signin', sheet: null, open: null, files: [], sure: false }); document.title = 'Family tree';
+    this.tree = null; this.setState({ stage: 'signin', sheet: null, open: null, files: [], sure: false, declined: false }); document.title = 'Family tree';
   }
   copyLink = async () => { const url = `${location.origin}${location.pathname}#open=${this.store.id}`; try { await navigator.clipboard.writeText(url); this.say('Link copied'); } catch { this.say(url, 12000); } };
 
   /* ---------- the open tree ---------- */
   enter() {
     const st = this.store; document.title = `${st.title} · Family tree`; this.cam.stop(); this.move = null; this.take(st.tree);
-    const next = { ...this.state, stage: 'tree', open: null, sheet: null, line: null, sure: false, q: '' }; this.L = this.arrange(next);
+    const next = { ...this.state, stage: 'tree', open: null, sheet: null, sure: false }; this.L = this.arrange();
     try { storage.setItem('ft.last', st.id); } catch { /* fine */ } // only once it is known to draw
     const n = this.tree.people.size;
     this.setState({ ...next, hint: n ? 'Drag to move · pinch to zoom · tap a person' : '' }, () => {
@@ -138,30 +124,24 @@ class App extends Component {
     this.tree = tree; this.ix = index(tree);
     const by = new Map(); tree.people.forEach((p) => { const k = p.surname.toLowerCase(); if (k) (by.get(k) || by.set(k, []).get(k)).push(p); });
     const order = [...by.keys()], top = order.filter((k) => by.get(k).length > 1).sort((a, b) => by.get(b).length - by.get(a).length || order.indexOf(a) - order.indexOf(b)).slice(0, HUES.length);
-    this.lines = top.map((k, i) => ({ key: k, name: by.get(k)[0].surname, hue: HUES[i], ids: by.get(k).map((p) => p.id) })); this.hues = new Map(this.lines.map((l) => [l.key, l.hue]));
-    const rest = [...tree.people.values()].filter((p) => !this.hues.has(p.surname.toLowerCase())); if (rest.length) this.lines.push({ key: '', name: 'Other lines', hue: OTHER, ids: rest.map((p) => p.id) });
+    this.hues = new Map(top.map((k, i) => [k, HUES[i]]));
   }
   hue(p) { return this.hues.get(p.surname.toLowerCase()) || OTHER; }
-  lineKey(p) { const k = p.surname.toLowerCase(); return this.hues.has(k) ? k : ''; }
   kinCount(id) { return new Set(Object.values(kin(this.ix, id)).flat()).size; }
-  kinRows(id) { // full names, one per line
+  kinRows(id) { // full names, one per line, theirs among them so it is clear whose family this is
     const k = kin(this.ix, id), row = (i) => ({ id: i, full: fullName(this.tree.people.get(i)) });
-    return [['Parents', 'Parent', k.parents], ['Partners', 'Partner', k.partners], ['Siblings', 'Sibling', k.siblings], ['Children', 'Child', k.children]].filter((g) => g[2].length).map(([many, one, ids]) => ({ title: ids.length > 1 ? many : one, rows: ids.map(row) }));
+    return [['Parents', 'Parent', k.parents], ['Self', 'Self', [id]], ['Partners', 'Partner', k.partners], ['Siblings', 'Sibling', k.siblings], ['Children', 'Child', k.children]].filter((g) => g[2].length).map(([many, one, ids]) => ({ title: ids.length > 1 ? many : one, rows: ids.map(row) }));
   }
-  cardHeight(id) { // measured, not estimated: a name, an age or a message can wrap
-    const ruler = document.createElement('div'); ruler.className = 'card ruler'; ruler.style.width = CARD + 'px'; document.body.append(ruler);
-    render(html`<${CardBody} app=${this} p=${this.tree.people.get(id)} />`, ruler); const h = ruler.offsetHeight; render(null, ruler); ruler.remove(); return h;
-  }
-  arrange(S) { const big = S.sheet ? null : S.open, size = (id) => (id === big ? { w: CARD, h: this.cardHeight(id) } : { w: CELL, h: CELL }); return layout(this.tree, { size }); }
+  arrange() { const L = this.L; return L && L.tree === this.tree ? L : Object.assign(layout(this.tree), { tree: this.tree }); }
   pos = (id) => { // where someone is right now, part-way through a move included
     const b = this.L.at.get(id); if (!b || !this.move) return b; const a = this.move.from.get(id), e = this.move.e;
-    return a ? { x: a.x + (b.x - a.x) * e, y: a.y + (b.y - a.y) * e, w: a.w + (b.w - a.w) * e, h: a.h + (b.h - a.h) * e, o: 1 } : { ...b, y: b.y - 28 * (1 - e), o: e };
+    return a ? { x: a.x + (b.x - a.x) * e, y: a.y + (b.y - a.y) * e, w: b.w, h: b.h, o: 1 } : { ...b, y: b.y - 28 * (1 - e), o: e };
   };
   change(patch, view, then) { // any change that moves people: they and the camera travel together
     const from = new Map(); if (this.L) this.L.at.forEach((_, id) => from.set(id, this.pos(id)));
     if (this.store.tree && this.tree !== this.store.tree) this.take(this.store.tree);
     const next = { ...this.state, ...patch }; if (next.open && !this.tree.people.has(next.open)) { next.open = patch.open = null; } const about = { edit: next.form.id, add: next.addTo }[next.sheet]; if (about && !this.tree.people.has(about)) patch.sheet = next.sheet = null;
-    this.L = this.arrange(next); this.move = this.cam.still.matches || this.tree.people.size > BIG ? null : { from, t0: performance.now(), e: 0 };
+    const was = this.L; this.L = this.arrange(); this.move = (this.L === was && !this.move) || this.cam.still.matches || this.tree.people.size > BIG ? null : { from, t0: performance.now(), e: 0 };
     this.setState(patch, then); if (view) this.cam.to(view(this.L), 320); this.cam.run();
   }
   frame(now) { if (!this.move) return false; const t = clamp((now - this.move.t0) / 320, 0, 1); this.move.e = easeOut(t); if (t >= 1) this.move = null; this.forceUpdate(); return t < 1; }
@@ -172,19 +152,34 @@ class App extends Component {
   }
 
   /* ---------- views of the tree ---------- */
-  area(sheet) { const c = this.cam, top = 118, bottom = c.H - 92, W = this.wide && sheet ? c.W - 400 : c.W; return { cx: W / 2, cy: (top + bottom) / 2, w: W, h: bottom - top }; }
-  bounds(ids) { const A = ids.map((i) => this.L.at.get(i)).filter(Boolean); return A.length ? { x0: Math.min(...A.map((a) => a.x)), y0: Math.min(...A.map((a) => a.y)), x1: Math.max(...A.map((a) => a.x + a.w)), y1: Math.max(...A.map((a) => a.y + a.h)) } : this.L.box; }
+  area(sheet) { const c = this.cam, top = this.warned ? 118 : 74, bottom = c.H - 92, W = this.wide && sheet ? c.W - 400 : c.W; return { cx: W / 2, cy: (top + bottom) / 2, w: W, h: bottom - top }; }
   around(b, max = 1, min = 0.04) { const r = this.area(this.state.sheet), z = clamp(Math.min((r.w - 36) / (b.x1 - b.x0), (r.h - 12) / (b.y1 - b.y0)), min, max); return { z, x: r.cx - (z * (b.x0 + b.x1)) / 2, y: r.cy - (z * (b.y0 + b.y1)) / 2 }; }
   fitting() { return this.around(this.L.box); }
-  tall(id) { const p = this.L.at.get(id); return !!p && p.h > this.area().h; } // a card too big for the screen puts its buttons first
-  focusOn(id, z = 1, sheet = null) { const p = this.L.at.get(id); if (!p) return this.cam.at; const r = this.area(sheet), y = p.h * z > r.h ? r.cy - r.h / 2 - z * p.y : r.cy - z * (p.y + p.h / 2); return { z, x: r.cx - z * (p.x + p.w / 2), y }; }
+  focusOn(id, z = 1, sheet = null) { const p = this.L.at.get(id); if (!p) return this.cam.at; const r = this.area(sheet); return { z, x: r.cx - z * (p.x + p.w / 2), y: r.cy - z * (p.y + p.h / 2) }; }
+  get warned() { return ['signin', 'failed'].includes(this.store.status); }
+  spot() { // where the open person's circle goes: top centre, with their details below it, or beside it on a sideways phone
+    const { W, H } = this.cam, top = this.warned ? 126 : 78, w = Math.min(BOX, W - 16), side = H < 500 && W >= CELL + BESIDE + w + 24;
+    const left = (W - CELL - (side ? BESIDE + w : 0)) / 2, x = side ? left + CELL + BESIDE : (W - w) / 2, y = side ? top : top + CELL + BESIDE;
+    return { left, top, w, side, room: H - y - (x + w < W - 208 ? 16 : 92) }; // down to the edge when it's clear of the buttons there
+  }
+  toTop(id) { const p = this.L.at.get(id); if (!p) return this.cam.at; const s = this.spot(); return { z: 1, x: s.left - p.x, y: s.top - p.y }; }
+  roam(z) { // the open person can be further up the screen than the edge of the tree would allow
+    const b = this.L.box, a = this.L.at.get(this.state.open); if (!a) return b; const s = this.spot();
+    return { ...b, x1: Math.max(b.x1, a.x + (this.cam.W / 2 - s.left) / z), y1: Math.max(b.y1, a.y + (this.cam.H / 2 - s.top) / z) };
+  }
+  setDetails = (el) => { if (el) this.details = el; }; // the last person’s box goes away after the next one’s is there
+  placeDetails() { // they stay with the circle, at their own size
+    const el = this.details, a = el && this.pos(this.state.open); if (!a) return; const { x, y, z } = this.cam, s = this.spot(), size = CELL * z, l = a.x * z + x, t = a.y * z + y;
+    el.style.transform = `translate(${s.side ? l + size + BESIDE : l + (size - s.w) / 2}px,${s.side ? t : t + size + BESIDE}px)`;
+  }
+  componentDidUpdate() { if (this.L) this.placeDetails(); }
   fitAll = () => this.cam.to(this.fitting(), 420, easeInOut);
   lod(z = this.cam.z) { return z < 0.42 ? 'far' : z < 0.76 ? 'mid' : 'near'; }
   draw() {
     const { x, y, z } = this.cam; if (!this.world || !this.cam.view || !this.L) return;
     const s = this.world.style, lod = this.lod(); s.transform = `translate3d(${x}px,${y}px,0) scale(${z})`; s.setProperty('--sw', Math.max(1.75, 1.2 / z)); this.world.dataset.lod = lod;
     s.willChange = 'transform'; this.later('sharp', 180, () => { if (this.world) this.world.style.willChange = 'auto'; });
-    if (this.percent) this.percent.textContent = Math.round(z * 100) + '%';
+    this.placeDetails(); if (this.percent) this.percent.textContent = Math.round(z * 100) + '%';
     if (this.frameRect) Object.entries({ x: -x / z, y: -y / z, width: this.cam.W / z, height: this.cam.H / z }).forEach(([k, n]) => this.frameRect.setAttribute(k, n));
     if (this.mini && !this.state.sheet && !this.state.hint && this.L.at.size > 6) { this.mini.style.opacity = 1; this.later('mini', 1100, () => { if (this.mini) this.mini.style.opacity = 0; }); }
     if (this.tree.people.size > BIG) { const w = this.window; if (!w || w.lod !== lod || -x / z < w.x0 || -y / z < w.y0 || (this.cam.W - x) / z > w.x1 || (this.cam.H - y) / z > w.y1) this.forceUpdate(); }
@@ -196,16 +191,14 @@ class App extends Component {
   select(id) {
     if (this.cam.dragged) return; const { sheet } = this.state;
     if (sheet === 'edit' || sheet === 'add') { if (!this.unsaved()) (sheet === 'edit' ? this.editPerson(id) : this.addNextTo(id)); return; } // the panel beside the tree moves on to them
-    this.change({ open: id, line: null, hint: '' }, () => this.focusOn(id, clamp(Math.min(this.cam.z, this.area().h / this.L.at.get(id).h), 1, 1.25)));
+    let keys = false; try { keys = document.activeElement.matches('.person:focus-visible'); } catch { /* old browser */ }
+    this.change({ open: id, hint: '' }, () => this.toTop(id), () => { if (keys && this.details) this.details.focus({ preventScroll: true }); });
   }
-  goTo(id) { // from a list or a card
-    this.cam.dragged = false; this.change({ open: id, line: null, sheet: null }, () => this.focusOn(id)); if (this.cam.trip) Object.assign(this.cam.trip, { ms: 560, ease: easeInOut });
+  goTo(id) { // from a list, or someone's details
+    this.cam.dragged = false; this.change({ open: id, sheet: null }, () => this.toTop(id)); if (this.cam.trip) Object.assign(this.cam.trip, { ms: 560, ease: easeInOut });
   }
-  hold(id, L) { const a = this.pos(id), c = this.cam, mx = (a.x + a.w / 2) * c.z + c.x, my = a.y * c.z + c.y; return () => { const b = this.L.at.get(id); return b ? { z: c.z, x: mx - (b.x + b.w / 2) * c.z, y: my - b.y * c.z } : c.at; }; } // keeps someone still on screen while the rest moves
-  closeCard = () => { const id = this.state.open; if (id) this.change({ open: null }, this.hold(id)); };
-  pickLine(l) { const on = this.state.line !== l.key; this.change({ line: on ? l.key : null, open: null }, () => (on ? this.around(this.bounds(l.ids), 0.9) : this.cam.at)); if (this.cam.trip) Object.assign(this.cam.trip, { ms: 460, ease: easeInOut }); }
+  closeDetails = () => { if (this.state.open) this.change({ open: null }, (L) => this.cam.limit(this.cam.at, 0, L.box)); };
   focused(e, id) { let keys = false; try { keys = e.target.matches(':focus-visible'); } catch { /* old browser */ } if (keys && !this.cam.points.size) this.cam.to(this.focusOn(id, Math.max(0.8, this.cam.z), this.state.sheet), 240); }
-  hits() { const q = this.state.q.trim().toLowerCase(), plain = (s) => s.toLowerCase().normalize('NFD').replace(/\p{M}/gu, ''), k = plain(q); return [...this.tree.people.values()].filter((p) => !k || plain(`${fullName(p)} | ${p.given} ${p.surname}`).includes(k)).sort((a, b) => shortName(a).localeCompare(shortName(b))); }
 
   /* ---------- editing ---------- */
   typed(patch) { this.setState((s) => ({ form: { ...s.form, ...patch } })); }
@@ -215,7 +208,6 @@ class App extends Component {
     const p = this.tree.people.get(to), fam = (this.ix.famsOf.get(to) || [])[0], from = role === 'child' && fam ? this.tree.people.get(fam.parents[0]) : p;
     return { surname: role === 'partner' ? '' : from.surname, surnameFirst: from.surnameFirst };
   }
-  askAdd = () => { const to = this.state.open || (this.tree.people.size === 1 && this.tree.people.keys().next().value); if (!to) { this.say('Tap a person first, then add their relative'); return; } this.addNextTo(to); };
   addNextTo(to) { this.show('add', 'full', { open: this.state.open && to, addTo: to, role: 'child', form: { given: '', ...this.picks(to, 'child'), ...this.guess(to, 'child') } }); }
   loose(id) { return kin(this.ix, id).children.filter((k) => kin(this.ix, k).parents.length === 1); } // children with no other parent yet
   lone(id) { const { parents } = kin(this.ix, id); return parents.length === 1 ? parents[0] : null; }
@@ -229,18 +221,20 @@ class App extends Component {
   askEdit = () => this.editPerson(this.state.open);
   editPerson(id) {
     const p = this.tree.people.get(id), d = details(this.store.doc, p.id), was = { given: p.given, surname: p.surname, surnameFirst: p.surnameFirst, birthDate: fromGed(d.birth), dead: d.dead, deathDate: fromGed(d.death) };
-    this.show('edit', 'full', { open: id, form: { ...was, id, was, unsplit: d.unsplit } }); // the form knows whose it is, whoever is tapped meanwhile
+    this.show('edit', 'full', { open: id, form: { ...was, id, was, suffix: p.suffix, unsplit: d.unsplit } }); // the form knows whose it is, whoever is tapped meanwhile
   }
   reach() { if (!this.drive.signedIn) this.drive.signIn().catch((e) => { if (e.kind === 'account') this.say(this.why(e), 5000); }).then(() => this.store.flush()); }
-  get canUndo() { return this.state.stage === 'tree' && !this.state.sheet && this.store.canEdit && this.store.past.length > 0; }
-  undo = () => {
-    this.reach(); const was = this.tree; this.quiet = true; const op = this.store.undo(); this.quiet = false;
-    if (!op) { this.forceUpdate(); this.say('Can’t undo that. Someone else changed it since.'); return; }
-    if (!op.id) { this.change({}, null); this.say('Undid fixing names'); return; } // an edit to many people at once
-    const now = this.store.tree.people, who = shortName(was.people.get(op.id) || now.get(op.id) || op.name || {}), to = op.type === 'add' ? op.to : op.id; this.cam.dragged = false;
-    this.change({ open: to, line: null }, () => this.focusOn(to));
-    this.say(`Undid ${{ add: 'adding', remove: 'removing' }[op.type] || 'editing'} ${who}`);
-  };
+  get canStep() { const st = this.store; return this.state.stage === 'tree' && !this.state.sheet && st.canEdit && st.past.length + st.future.length > 0; }
+  undo = () => this.step('undo', 'Undid');
+  redo = () => this.step('redo', 'Redid');
+  step(way, did) {
+    if (!this.canStep || !this.store[way === 'undo' ? 'past' : 'future'].length) return;
+    this.reach(); const was = this.tree; this.quiet = true; const op = this.store[way](); this.quiet = false;
+    if (!op) { this.forceUpdate(); this.say(`Can’t ${way} that. Someone else changed it since.`); return; }
+    const now = this.store.tree.people, who = shortName(was.people.get(op.id) || now.get(op.id) || op.name || {}), to = [op.id, op.to].find((id) => now.has(id)); this.cam.dragged = false;
+    this.change({ open: to || null }, to ? () => this.toTop(to) : null);
+    this.say(`${did} ${{ add: 'adding', remove: 'removing' }[op.type] || 'editing'} ${who}`);
+  }
   edit(op, patch, view) { // on screen at once; the store keeps it safe and sends it to Drive
     this.reach();
     this.quiet = true; const ok = this.store.edit(op); this.quiet = false;
@@ -250,16 +244,16 @@ class App extends Component {
   saveNew = () => {
     const { addTo, role, form: { into, skip, who } } = this.state, kids = this.sharing().filter((k) => !skip[k]);
     if (role === 'parent' && who) {
-      this.cam.dragged = false; if (this.edit({ type: 'adopt', id: addTo, lone: this.lone(addTo), parent: who, kids, fam: newId('F') }, { sheet: null, open: addTo, line: null }, () => this.focusOn(addTo))) this.say(`${fullName(this.tree.people.get(who))} added`); return;
+      this.cam.dragged = false; if (this.edit({ type: 'adopt', id: addTo, lone: this.lone(addTo), parent: who, kids, fam: newId('F') }, { sheet: null, open: addTo }, () => this.toTop(addTo))) this.say(`${fullName(this.tree.people.get(who))} added`); return;
     }
     const name = this.named(); if (!name) return; const id = newId('I');
     if (role === 'child' && !into && this.families(addTo).length > 1) { this.say('Pick the other parent first'); return; } this.cam.dragged = false;
-    if (this.edit({ type: 'add', id, fam: newId('F'), to: addTo, role, name, ...(role === 'child' && into ? { into } : {}), ...(role === 'partner' ? { kids } : {}) }, { sheet: null, open: id, line: null }, () => this.focusOn(id))) this.say(`${fullName(this.tree.people.get(id))} added`);
+    if (this.edit({ type: 'add', id, fam: newId('F'), to: addTo, role, name, ...(role === 'child' && into ? { into } : {}), ...(role === 'partner' ? { kids } : {}) }, { sheet: null, open: id }, () => this.toTop(id))) this.say(`${fullName(this.tree.people.get(id))} added`);
   };
   saveEdit = () => { // sends only what was changed, so the rest stays as the file has it, even if someone else changes it meanwhile
     const f = this.state.form, { was, id } = f, name = this.named(); if (!name) return;
     const changed = (k) => f[k].trim() !== was[k], op = { type: 'edit', id }, wrong = (field, text) => { this.say(text, 5000); const el = document.getElementById(field); if (el) el.focus(); };
-    if (f.unsplit || changed('given') || changed('surname') || name.surnameFirst !== was.surnameFirst) op.name = name;
+    if (f.unsplit || changed('given') || changed('surname')) op.name = f.suffix ? { ...name, suffix: f.suffix } : name;
     const date = (k) => (changed(k) ? { date: toGed(f[k]) } : {}), birth = date('birthDate'), death = f.dead ? { ...date('deathDate'), ...(was.dead ? {} : { dead: true }) } : was.dead ? { dead: false } : {};
     const now = new Date(), day = (d) => d && d.y * 10000 + d.m * 100 + d.d, today = now.getFullYear() * 10000 + (now.getMonth() + 1) * 100 + now.getDate();
     for (const [part, field, word] of [[birth, 'birthDate', 'birth date'], [death, 'deathDate', 'date of passing']]) {
@@ -272,7 +266,7 @@ class App extends Component {
       if (k && b[k] && d[k] && d[k] < b[k]) { wrong(death.date ? 'deathDate' : 'birthDate', 'The date of passing is before the birth date'); return; }
     }
     if (Object.keys(birth).length) op.birth = birth; if (Object.keys(death).length) op.death = death;
-    if (op.name || op.birth || op.death) this.edit(op, { sheet: null, open: id }, () => this.focusOn(id)); else this.closeSheet();
+    if (op.name || op.birth || op.death) this.edit(op, { sheet: null, open: id }, () => this.toTop(id)); else this.closeSheet();
   };
   remove = () => {
     if (!this.state.sure) { this.setState({ sure: true }); return; }
@@ -300,18 +294,19 @@ class App extends Component {
   unsaved() { // true, with a word about it, when closing the panel would lose something typed
     const { sheet, form: f, addTo, role } = this.state, typed = {
       edit: () => Object.keys(f.was).some((k) => f[k] !== f.was[k]), add: () => f.given.trim() || f.into || Object.values(f.skip).some(Boolean) || f.surname !== this.guess(addTo, role).surname,
-      new: () => f.given.trim() || f.surname.trim(), rename: () => f.file !== this.store.title, fix: () => Object.values(f.keep).some(Boolean)
+      new: () => f.given.trim() || f.surname.trim(), rename: () => f.file !== this.store.title
     }[sheet];
     if (this.shutting || !typed || !typed()) return false; this.say('Save or cancel first'); return true;
   }
   leaveSheet = () => { if (!this.unsaved()) this.closeSheet(); }; // by tapping outside or Escape; Cancel and the cross always close
   show(sheet, snap, extra) {
     if (this.unsaved()) return;
-    clearTimeout(this.timers.shut); this.shutting = false; const patch = { sheet, snap, sure: false, hint: '', ...extra }, then = () => { this.placeSheet(true); if (this.sheetBody) this.sheetBody.scrollTop = 0; const field = { search: 'q', rename: 'file', new: this.wide && 'given' }[sheet]; if (field) this.later('focus', 320, () => { const i = document.getElementById(field); if (i) i.focus({ preventScroll: true }); }); };
-    if (this.state.stage === 'tree') this.change(patch, null, then); else this.setState(patch, then); if (this.mini) this.mini.style.opacity = 0;
+    clearTimeout(this.timers.shut); this.shutting = false; const patch = { sheet, snap, sure: false, hint: '', ...extra }, then = () => { this.placeSheet(true); if (this.sheetBody) this.sheetBody.scrollTop = 0; const field = { rename: 'file', new: this.wide && 'given' }[sheet]; if (field) this.later('focus', 320, () => { const i = document.getElementById(field); if (i) i.focus({ preventScroll: true }); }); };
+    const who = this.wide && { edit: patch.form && patch.form.id, add: patch.addTo }[sheet]; // in the middle of what the panel leaves, with their family around them
+    if (this.state.stage === 'tree') this.change(patch, who ? () => this.focusOn(who, clamp(this.cam.z, 0.8, 1), sheet) : null, then); else this.setState(patch, then); if (this.mini) this.mini.style.opacity = 0;
   }
   closeSheet = () => {
-    if (!this.state.sheet) return; if (document.activeElement) document.activeElement.blur(); const o = this.state.open, back = () => { this.shutting = false; const patch = { sheet: null, sure: false }; if (this.state.stage === 'tree') this.change(patch, o ? () => this.focusOn(o, Math.max(1, this.cam.z)) : null); else this.setState(patch); };
+    if (!this.state.sheet) return; if (document.activeElement) document.activeElement.blur(); const o = this.state.open, back = () => { this.shutting = false; const patch = { sheet: null, sure: false }; if (this.state.stage === 'tree') this.change(patch, o ? () => this.toTop(o) : null); else this.setState(patch); };
     if (this.wide || !this.sheetEl || this.cam.still.matches) { back(); return; }
     this.sheetEl.style.transition = 'transform .24s cubic-bezier(.4,0,1,1)'; this.sheetEl.style.transform = `translate3d(0,${this.cam.H}px,0)`; this.shutting = true; this.later('shut', 230, back);
   };
@@ -320,11 +315,10 @@ class App extends Component {
   /* ---------- drawing ---------- */
   render(_, S) {
     return html`<div ref=${(el) => { this.root = el || this.root; }} style="height:100%" class=${S.sheet ? 'with-sheet' : ''}>
-      ${S.stage === 'signin' && html`<${SignIn} app=${this} S=${S} />`}${S.stage === 'intro' && html`<${Intro} app=${this} S=${S} />`}${S.stage === 'setup' && html`<${Setup} app=${this} S=${S} />`}${S.stage === 'shared' && html`<${Shared} app=${this} S=${S} />`}
+      ${S.stage === 'signin' && html`<${SignIn} app=${this} S=${S} />`}${S.stage === 'setup' && html`<${Setup} app=${this} S=${S} />`}${S.stage === 'shared' && html`<${Shared} app=${this} S=${S} />`}
       ${S.stage === 'tree' && this.stage(S)}
       ${S.sheet && html`${S.snap === 'full' && html`<button type="button" class="scrim fade" aria-label="Close panel" tabindex="-1" onClick=${this.leaveSheet}></button>`}<${Sheet} key=${S.sheet} app=${this} S=${S} />`}
-      ${S.toast && html`<div class=${`toast fade ${S.stage}`} role="status">${S.toast}</div>`}
-      <input type="file" hidden aria-hidden="true" tabindex="-1" ref=${(el) => { this.input = el; }} onChange=${this.imported} />
+      ${S.toast && html`<div class=${`toast fade on-${S.stage}${S.stage === 'tree' && S.open && !S.sheet ? ' low' : ''}`} role="status">${S.toast}</div>`}
     </div>`;
   }
   direct(id) { // the open person's own line, up and down
@@ -355,24 +349,23 @@ class App extends Component {
     const { cam, L, tree } = this, big = tree.people.size > BIG, D = this.drawing(S), M = this.minimap(), st = this.store, [text, dot] = this.sync(), n = st.pending.length;
     let ids = [...L.at.keys()], only = '';
     if (big) { only = this.lod(); const w = cam.W / cam.z, h = cam.H / cam.z, x = -cam.x / cam.z, y = -cam.y / cam.z, W = (this.window = { lod: only, x0: x - w * 0.5, y0: y - h * 0.5, x1: x + w * 1.5, y1: y + h * 1.5 }); ids = ids.filter((i) => { const a = L.at.get(i); return a.x < W.x1 && a.x + a.w > W.x0 && a.y < W.y1 && a.y + a.h > W.y0; }); }
-    const card = S.sheet ? null : S.open, warn = st.status === 'signin' ? [n ? (n === 1 ? '1 change is waiting' : `${n} changes are waiting`) : 'Not connected to Drive', 'Reconnect', this.reconnect] : st.status === 'failed' ? [st.problem, 'Try again', () => (n ? st.flush() : st.refresh())] : null;
+    const who = S.sheet ? null : S.open, warn = st.status === 'signin' ? [n ? (n === 1 ? '1 change is waiting' : `${n} changes are waiting`) : 'Not connected to Drive', 'Reconnect', this.reconnect] : st.status === 'failed' ? [st.problem, 'Try again', () => (n ? st.flush() : st.refresh())] : null;
     return html`<main class="stage">
       <div class="view" ref=${this.setView}><div class="world" ref=${this.setWorld}>
-        <svg class="lines" width="10" height="10" aria-hidden="true"><path d=${D.base} opacity=${S.open || S.line != null ? 0.45 : 1} /><path class="hot" d=${D.strong} /></svg>
+        <svg class="lines" width="10" height="10" aria-hidden="true"><path d=${D.base} opacity=${S.open ? 0.45 : 1} /><path class="hot" d=${D.strong} /></svg>
         ${ids.map((id) => {
-          const p = tree.people.get(id), a = this.pos(id), hue = this.hue(p), dim = (D.hot && !D.hot.people.has(id)) || (S.line != null && this.lineKey(p) !== S.line);
-          return id === card ? html`<${Card} key=${id} app=${this} p=${p} x=${a.x} y=${a.y} w=${a.w} h=${a.h} hue=${hue} tall=${this.tall(id)} />` : html`<${Person} key=${id} app=${this} p=${p} x=${a.x} y=${a.y} w=${a.w} h=${a.h} o=${(a.o ?? 1) * (dim ? 0.38 : 1)} hue=${hue} halo=${id === S.open} only=${only} />`;
+          const p = tree.people.get(id), a = this.pos(id), hue = this.hue(p), dim = D.hot && !D.hot.people.has(id);
+          return html`<${Person} key=${id} app=${this} p=${p} x=${a.x} y=${a.y} w=${a.w} h=${a.h} o=${(a.o ?? 1) * (dim ? 0.38 : 1)} hue=${hue} halo=${id === S.open} only=${only} />`;
         })}
       </div></div>
-      <div class="top"><div><button type="button" class="title" aria-label=${`${st.title}. ${text}. Open your trees`} onClick=${this.openFiles}><span><b class="cut">${st.title}</b><span class="cut" style=${{ '--dot': dot }}>${text}</span></span></button>
-        ${this.canUndo && html`<button type="button" class="round" aria-label="Undo" onClick=${this.undo}><${Icon} i="undo" /></button>`}
-        <button type="button" class="round dark" aria-label="Find a person" onClick=${() => this.show('search', 'full', { q: '' })}><${Icon} i="find" /></button></div>
-        ${warn ? html`<div class="callout fade" role="status"><span>${warn[0]}</span><button type="button" class="btn" onClick=${warn[2]}>${warn[1]}</button></div>` : tree.people.size > 6 && this.lines.length > 1 && (!S.sheet || S.wide) && html`<div class="chips" role="group" aria-label="Highlight a family line">${this.lines.map((l) => html`<button type="button" class="chip" key=${l.key} aria-pressed=${String(S.line === l.key)} style=${{ '--c': l.hue }} onClick=${() => this.pickLine(l)}>${l.name} <span>${l.ids.length}</span></button>`)}</div>`}
-      </div>
       <div class="mini" aria-hidden="true" ref=${(el) => { this.mini = el; }}><svg viewBox=${M.box}><path d=${M.d} fill="var(--pc-faint)" /><rect ref=${(el) => { this.frameRect = el; }} rx="20" fill="var(--pc-indigo)" fill-opacity=".12" stroke="var(--pc-indigo)" stroke-width=${M.stroke} /></svg></div>
+      ${who && tree.people.has(who) && html`<${Details} key=${who} app=${this} p=${tree.people.get(who)} at=${this.spot()} />`}
+      <div class="top"><div><button type="button" class="title" aria-label=${`${st.title}. ${text}. Open your trees`} onClick=${this.openFiles}><span><b class="cut">${st.title}</b><span class="cut" style=${{ '--dot': dot }}>${text}</span></span></button>
+        ${this.canStep && html`<div class="zoom">${['undo', 'redo'].map((way) => html`<button type="button" class="bare" key=${way} aria-label=${way === 'undo' ? 'Undo' : 'Redo'} disabled=${!st[way === 'undo' ? 'past' : 'future'].length} onClick=${this[way]}><${Icon} i=${way} /></button>`)}</div>`}</div>
+        ${warn ? html`<div class="callout fade" role="status"><span>${warn[0]}</span><button type="button" class="btn" onClick=${warn[2]}>${warn[1]}</button></div>` : null}
+      </div>
       <div class="bottom"><button type="button" class="round" aria-label="See the whole tree" onClick=${this.fitAll}><${Icon} i="fit" /></button>
-        <div class="zoom" role="group" aria-label="Zoom"><button type="button" class="bare" aria-label="Zoom out" onClick=${() => cam.zoomBy(1 / 1.4)}><${Icon} i="minus" /></button><button type="button" class="bare mono" aria-label="Zoom to 100%" onClick=${() => cam.zoomAt(cam.W / 2, cam.H / 2, 1, 240)}><span ref=${(el) => { this.percent = el; if (el) el.textContent = Math.round(cam.z * 100) + '%'; }}></span></button><button type="button" class="bare" aria-label="Zoom in" onClick=${() => cam.zoomBy(1.4)}><${Icon} i="plus" /></button></div>
-        ${st.canEdit && html`<button type="button" class="round go" aria-label=${S.open ? `Add a relative of ${shortName(tree.people.get(S.open))}` : 'Add a relative'} onClick=${this.askAdd}><${Icon} i="plus" /></button>`}</div>
+        <div class="zoom" role="group" aria-label="Zoom"><button type="button" class="bare" aria-label="Zoom out" onClick=${() => cam.zoomBy(1 / 1.4)}><${Icon} i="minus" /></button><button type="button" class="bare mono" aria-label="Zoom to 100%" onClick=${() => cam.zoomAt(cam.W / 2, cam.H / 2, 1, 240)}><span ref=${(el) => { this.percent = el; if (el) el.textContent = Math.round(cam.z * 100) + '%'; }}></span></button><button type="button" class="bare" aria-label="Zoom in" onClick=${() => cam.zoomBy(1.4)}><${Icon} i="plus" /></button></div></div>
       ${S.hint && !S.sheet && !S.open && html`<div class="hint fade"><p>${S.hint}</p></div>`}
     </main>`;
   }

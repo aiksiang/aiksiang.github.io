@@ -6,6 +6,7 @@ import { parse, serialize, read, apply, decode } from './ged.js';
 import { snapshot, changesBetween, undo } from './undo.js';
 
 const TOO_BIG = 'The copy in Drive has grown too big to open here. Restore an older version there, then try again.';
+const newStep = () => Math.random().toString(36).slice(2);
 export const titleOf = (name) => name.replace(/\.ged(com)?$/i, '');
 
 export class Store {
@@ -17,7 +18,7 @@ export class Store {
   still(exits) { if (exits !== this.exits) throw Object.assign(new Error('left'), { kind: 'left' }); }
   // The tree and its edits belong to the account that opened it, and only that one may save them.
   get mine() { return this.drive.signedIn && (!this.who || !this.drive.who || this.drive.who === this.who); }
-  close() { clearTimeout(this.retry); this.id = null; this.who = ''; this.name = ''; this.doc = null; this.tree = null; this.pending = []; this.past = []; this.base = null; this.canEdit = true; this.status = 'closed'; this.savedAt = null; this.problem = ''; this.link = ''; this.turn = (this.turn || 0) + 1; }
+  close() { clearTimeout(this.retry); this.id = null; this.who = ''; this.name = ''; this.doc = null; this.tree = null; this.pending = []; this.past = []; this.future = []; this.base = null; this.canEdit = true; this.status = 'closed'; this.savedAt = null; this.problem = ''; this.link = ''; this.turn = (this.turn || 0) + 1; }
   get title() { return titleOf(this.name); }
   emit(note) { this.changed(note); }
   set(status, problem = '') { this.status = status; this.problem = problem; this.emit(); }
@@ -40,16 +41,15 @@ export class Store {
   }
 
   load(text, md5) { // returns how many waiting edits no longer apply
-    const doc = parse(text), did = new Map(), lost = new Set(); let before = this.pending.length ? snapshot(doc) : null;
+    const doc = parse(text), did = new Map(), lost = new Set(), skipped = new Set(); let before = this.pending.length ? snapshot(doc) : null;
     for (const op of this.pending) {
-      if (op.type === 'undo') { // goes back to how this copy was, which may not be how the older one was
-        if (did.has(op.of)) op.changes = did.get(op.of);
-        if (lost.has(op.of)) { lost.delete(op.of); op.dropped = true; } else if (!undo(doc, op)) { lost.add(op); op.dropped = true; }
-        before = snapshot(doc); continue;
-      }
-      if (!apply(doc, op)) { lost.add(op.n || op); op.dropped = true; this.past = this.past.filter((x) => x.op.n !== op.n); continue; }
+      const n = op.n || op, back = op.type === 'undo';
+      if (back && did.has(op.of)) op.changes = did.get(op.of); // goes back to how this copy was, which may not be how the older one was
+      if (back && skipped.has(op.of)) { op.dropped = true; if (!lost.delete(op.of)) lost.add(n); } // what it reverses never happened here
+      else if (!(back ? undo(doc, op) : apply(doc, op))) { op.dropped = true; lost.add(n); }
+      if (op.dropped) { skipped.add(n); this.past = this.past.filter((x) => x.n !== n); this.future = this.future.filter((x) => x.n !== n); continue; }
       const after = snapshot(doc), changes = changesBetween(before, after); before = after;
-      if (changes.length) { did.set(op.n, changes); this.past.forEach((x) => { if (x.op.n === op.n) x.changes = changes; }); } // none: this copy already had it
+      if (changes.length) { did.set(n, changes); [...this.past, ...this.future].forEach((x) => { if (x.n === n) x.changes = changes; }); } // none: this copy already had it
     }
     this.pending = this.pending.filter((op) => !op.dropped);
     this.base = { text, md5 }; this.doc = doc; this.tree = read(doc); return lost.size;
@@ -80,12 +80,17 @@ export class Store {
   /* ---------- editing and saving ---------- */
   edit(op) {
     if (!this.canEdit) return false; const before = snapshot(this.doc); if (!apply(this.doc, op)) return false;
-    op = { ...op, n: Math.random().toString(36).slice(2) }; const changes = changesBetween(before, snapshot(this.doc)); if (changes.length) this.past.push({ op, changes });
-    return this.took(op);
+    const n = newStep(), changes = changesBetween(before, snapshot(this.doc)); if (changes.length) { this.past.push({ op, n, changes }); this.future = []; }
+    return this.took({ ...op, n });
   }
-  undo() { // the last edit made since the tree was opened. Returns that edit, or null if it can't be taken back.
-    const last = this.canEdit && this.past.pop(); if (!last) return null;
-    const op = { type: 'undo', of: last.op.n, changes: last.changes }; if (!undo(this.doc, op)) { this.emit(); return null; }
+  // Both go through the edits made since the tree was opened, and return the edit, or null if someone
+  // else's change is in the way. Redoing is undoing the undo, so it follows the same rules.
+  undo() { return this.step(this.past, this.future); }
+  redo() { return this.step(this.future, this.past); }
+  step(from, to) {
+    const last = this.canEdit && from.pop(); if (!last) return null;
+    const before = snapshot(this.doc), op = { type: 'undo', n: newStep(), of: last.n, changes: last.changes }; if (!undo(this.doc, op)) { this.emit(); return null; }
+    const changes = changesBetween(before, snapshot(this.doc)); if (changes.length) to.push({ op: last.op, n: op.n, changes });
     this.took(op); return last.op;
   }
   took(op) {

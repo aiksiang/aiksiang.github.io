@@ -11,11 +11,10 @@ export const CELL = 104, PAIR = 28, GAP = 22, COUSIN = 40, ROW = 80, LANE = 10, 
 const MOST = 10000, DEEPEST = 500;
 export class TooBig extends Error { constructor() { super('That tree is too big to open here'); this.kind = 'big'; } }
 
-export function layout(tree, { size = () => ({ w: CELL, h: CELL }) } = {}) {
+export function layout(tree) {
   if (tree.people.size > MOST || tree.fams.length > MOST) throw new TooBig();
   const ix = index(tree), at = new Map(), taken = new Set(), done = new Set(), side = new Map();
   const famsOf = (id) => ix.famsOf.get(id) || [], from = (id) => (ix.from.get(id) || [])[0];
-  const w = (id) => size(id).w;
 
   /* ---------- blocks: a couple and everything below them, with its outline row by row ---------- */
   const widen = (ext, r, a, b) => { const e = ext.get(r); if (e) { e[0] = Math.min(e[0], a); e[1] = Math.max(e[1], b); } else ext.set(r, [a, b]); };
@@ -38,12 +37,12 @@ export function layout(tree, { size = () => ({ w: CELL, h: CELL }) } = {}) {
     // that side is free for their family, and the two families' lines don't cross.
     const left = mates.length > 1 || (first && mates.length && from(mates[0][0])) ? [mates[0][0]] : [], members = [...left, p, ...mates.map((m) => m[0]).filter((q) => !left.includes(q))];
     const items = [], ext = new Map(); let x = 0;
-    members.forEach((i) => { items.push({ id: i, x, r: 0 }); x += w(i) + PAIR; });
+    members.forEach((i) => { items.push({ id: i, x, r: 0 }); x += CELL + PAIR; });
     x -= PAIR; widen(ext, 0, 0, x);
-    const px = items.find((i) => i.id === p).x, mid = px + w(p) / 2;
+    const px = items.find((i) => i.id === p).x, mid = px + CELL / 2;
     const kids = mine.flatMap((f) => f.kids.filter((k) => !taken.has(k) && taken.add(k)));
     if (kids.length) {
-      const g = row(kids, deep + 1), centre = mates.length === 1 ? (left.length ? px - PAIR / 2 : px + w(p) + PAIR / 2) : mates.length ? x / 2 : mid, dx = centre - (g.mids[0] + g.mids[g.mids.length - 1]) / 2;
+      const g = row(kids, deep + 1), centre = mates.length === 1 ? (left.length ? px - PAIR / 2 : px + CELL + PAIR / 2) : mates.length ? x / 2 : mid, dx = centre - (g.mids[0] + g.mids[g.mids.length - 1]) / 2;
       g.items.forEach((i) => items.push({ id: i.id, x: i.x + dx, r: i.r + 1 })); g.ext.forEach(([a, b], r) => widen(ext, r + 1, a + dx, b + dx));
     }
     return { items, ext, mid };
@@ -63,12 +62,12 @@ export function layout(tree, { size = () => ({ w: CELL, h: CELL }) } = {}) {
       return x;
     };
     const right = slide(1), left = slide(-1), x = Math.abs(right - want) <= Math.abs(left - wantLeft) ? right : left;
-    block.items.forEach((i) => at.set(i.id, { x: x + i.x, row: row + i.r, ...size(i.id) }));
+    block.items.forEach((i) => at.set(i.id, { x: x + i.x, row: row + i.r, w: CELL, h: CELL }));
     block.ext.forEach(([a, b], r) => { if (!used.has(row + r)) used.set(row + r, []); used.get(row + r).push([x + a, x + b]); edge = Math.max(edge, x + b); });
   }
   const mid = (id) => at.get(id).x + at.get(id).w / 2;
   const middle = (ids) => { const m = ids.map(mid); return (Math.min(...m) + Math.max(...m)) / 2; };
-  const single = (ids) => { const items = [], ext = new Map(); let x = 0; ids.forEach((id) => { items.push({ id, x, r: 0 }); x += w(id) + PAIR; }); widen(ext, 0, 0, x - PAIR); return { items, ext, w: x - PAIR }; };
+  const single = (ids) => { const items = [], ext = new Map(); let x = 0; ids.forEach((id) => { items.push({ id, x, r: 0 }); x += CELL + PAIR; }); widen(ext, 0, 0, x - PAIR); return { items, ext, w: x - PAIR }; };
   function join(f) { // a family that touches the tree but isn't fully on it yet
     done.add(f.id);
     const here = f.parents.filter((p) => at.has(p)), kids = f.kids.filter((k) => at.has(k)), level = here.length ? at.get(here[0]).row : Math.min(...kids.map((k) => at.get(k).row)) - 1;
@@ -82,7 +81,7 @@ export function layout(tree, { size = () => ({ w: CELL, h: CELL }) } = {}) {
     const left = missing.length > 1 ? others(missing[0]).reverse() : [], right = others(missing[missing.length - 1]);
     const b = single([...left, ...missing, ...right]), below = f.kids.filter((k) => at.has(k)), x = (id) => b.items.find((i) => i.id === id).x;
     if (here.length) { const h = at.get(here[0]), alone = !right.length; place(b, h.x + h.w + PAIR, level, PAIR, alone ? h.x - PAIR - b.w : -1e9); }
-    else place(b, (below.length ? middle(below) : 0) - (x(missing[0]) + x(missing[missing.length - 1]) + w(missing[missing.length - 1])) / 2, level);
+    else place(b, (below.length ? middle(below) : 0) - (x(missing[0]) + x(missing[missing.length - 1]) + CELL) / 2, level);
   }
 
   /* ---------- everyone ---------- */
@@ -106,7 +105,7 @@ export function layout(tree, { size = () => ({ w: CELL, h: CELL }) } = {}) {
   const base = rowsOf(), lastRow = base.length ? base[base.length - 1] : -1;
   if (alone.length) {
     const X = [...at.values()], x0 = X.length ? Math.min(...X.map((a) => a.x)) : 0, wide = Math.max(6, X.length ? Math.floor((Math.max(...X.map((a) => a.x + a.w)) - x0) / (CELL + GAP)) : 0, Math.ceil(Math.sqrt(alone.length)));
-    let x = x0; alone.forEach((id, i) => { if (i % wide === 0) x = x0; at.set(id, { x, row: lastRow + 1 + Math.floor(i / wide), ...size(id) }); x += w(id) + GAP; });
+    let x = x0; alone.forEach((id, i) => { if (i % wide === 0) x = x0; at.set(id, { x, row: lastRow + 1 + Math.floor(i / wide), w: CELL, h: CELL }); x += CELL + GAP; });
   }
 
   // Lines between generations. Where two families' lines would run over each other, each gets its own height.

@@ -9,7 +9,7 @@
   --pc-paper: #FBF6EE; --pc-map: #F3ECE0; --pc-card: #FFFFFF; --pc-ink: #1F1D2B; --pc-muted: #5E5A6B;
   --pc-line: #E7DFD2; --pc-handle: #D8CFC0; --pc-faint: #8F8A98;
   --pc-indigo: #3846A8; --pc-indigo-hover: #26317A; --pc-indigo-soft: #E4E7F8; --pc-indigo-ink: #3846A8;
-  --pc-mustard: #E3A21A; --pc-scrim: rgba(31, 29, 43, .28);
+  --pc-banner: #3846A8; --pc-mustard: #E3A21A; --pc-scrim: rgba(31, 29, 43, .28);
   --pc-fab: #1F1D2B; --pc-on-fab: #FFFFFF; --pc-on-accent: #FFFFFF;
   --pc-warn: #9A5600; --pc-warn-bg: #FBF0DC; --pc-error: #B3261E; --pc-error-bg: #F9E3E1; --pc-ok: #2E7D4F;
   --pc-tint-base: #FFFFFF;

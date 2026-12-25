@@ -96,7 +96,7 @@ const spacedWhole = (text) => { const words = text.split(' '), last = words.leng
 const spacedName = (given, surname) => ({ given: surname ? spaced(given) : spacedWhole(given), surname: spaced(surname, true) });
 const ASIS = '_ASIS'; // on a name whose spaces someone took out again: shown as it is from then on
 
-// "Boon Teck /Lim/" or "/Lim/ Boon Teck": the order in the file is the order shown.
+// "Boon Teck /Lim/" or "/Lim/ Boon Teck": surnameFirst remembers which, so that saving a name keeps the order.
 function rawName(indi) {
   const line = all(indi, 'NAME')[0];
   if (!line) return { given: '', surname: '', surnameFirst: false, suffix: '' };
@@ -115,14 +115,16 @@ function rawName(indi) {
 const isAsis = (indi) => { const line = all(indi, 'NAME')[0]; return !!line && all(line, ASIS).length > 0; };
 // The name as shown. The file keeps its own spelling until that name is saved.
 function readName(indi) { const raw = rawName(indi); return isAsis(indi) ? raw : { ...raw, ...spacedName(raw.given, raw.surname) }; }
-function writeName(indi, { given, surname, surnameFirst }) {
-  const old = rawName(indi), shown = readName(indi), typed = { given: clean(given), surname: clean(surname) }, split = spacedName(typed.given, typed.surname);
+// An ending like "Jr." comes after the surname. When the surname moves or goes, the ending follows the given name.
+function writeName(indi, { given, surname, surnameFirst, suffix = '' }) {
+  const bare = (p) => (suffix && !p.suffix && (' ' + p.given).endsWith(' ' + suffix) ? { ...p, given: p.given.slice(0, -suffix.length).trim() } : p); // the ending is there already
+  const old = bare(rawName(indi)), shown = bare(readName(indi)), typed = { given: clean(given), surname: clean(surname) }, split = spacedName(typed.given, typed.surname);
   // Every save splits, except when the saved name was already split and the space was taken out again:
   // that is how someone says it really is one word. It stays whole for as long as it is saved that way.
   const settle = (k) => (typed[k] !== split[k] && (shown[k] === typed[k] || old[k] === split[k]) ? typed[k] : split[k]);
   const g = settle('given'), s = settle('surname'), asis = g !== split.given || s !== split.surname;
   if (all(indi, 'NAME').length && old.given === g && old.surname === s && asis === isAsis(indi) && (old.surnameFirst === !!surnameFirst || !g || !s)) return;
-  const value = !s ? g : !g ? `/${s}/` : surnameFirst ? `/${s}/ ${g}` : `${g} /${s}/${old.suffix ? ' ' + old.suffix : ''}`;
+  const end = suffix && ' ' + suffix, value = !s ? g && g + end : !g ? `/${s}/${end}` : surnameFirst ? `/${s}/ ${g}${end}` : `${g} /${s}/${old.suffix ? ' ' + old.suffix : ''}`;
   let line = all(indi, 'NAME')[0];
   if (!line) { line = make(1, 'NAME'); indi.kids.unshift(line); }
   set(line, value); delete line.stray;
@@ -130,14 +132,10 @@ function writeName(indi, { given, surname, surnameFirst }) {
   // Some programs repeat the name in parts. Keep the parts telling the same story.
   // SURN goes first: when only it says which part is the surname ("JohnTan" with SURN Tan), it stays, and GIVN follows from it.
   const part = (tag, v, had) => { const sub = all(line, tag)[0]; if (sub) { if (v) set(sub, v); else if (had) line.kids = line.kids.filter((k) => k !== sub); } };
-  part('SURN', s, old.surname); part('GIVN', rawName(indi).given, true);
+  part('SURN', s, old.surname); part('GIVN', bare(rawName(indi)).given, true);
 }
-// Everyone whose name in the file still differs from how it is shown.
-export function namesToFix(doc) {
-  return doc.roots.filter((r) => r.tag === 'INDI' && r.xref).map((r) => ({ id: r.xref, from: fullName(rawName(r)), to: fullName(readName(r)) })).filter((n) => n.from !== n.to);
-}
-function keepName(indi) { const line = all(indi, 'NAME')[0], raw = rawName(indi), shown = readName(indi); if (raw.given !== shown.given || raw.surname !== shown.surname) line.kids.push(make(line.level + 1, ASIS, 'Y')); }
-export const fullName = (p) => ((p.surnameFirst ? [p.surname, p.given] : [p.given, p.surname, p.suffix]).filter(Boolean).join(' ') || 'No name');
+// Always shown surname first, whichever order the file has.
+export const fullName = (p) => ([p.surname, p.given, p.suffix].filter(Boolean).join(' ') || 'No name');
 export const shortName = (p) => p.given || p.surname || 'No name';
 
 /* ---------- lines to people and families ---------- */
@@ -261,10 +259,6 @@ export function apply(doc, op) {
     }
     link(doc, fam, op.id, op.role === 'child' || op.role === 'sibling' ? 'CHIL' : slot(doc, fam, op.id));
     return true;
-  }
-  if (op.type === 'names') { // many at once, as one edit; anyone no longer in the file is passed over
-    const each = (ids, f) => ids.forEach((id) => { const r = record(doc, id, 'INDI'); if (r) f(r); });
-    each(op.split, (r) => writeName(r, readName(r))); each(op.keep, keepName); return true;
   }
   const indi = record(doc, op.id, 'INDI'); if (!indi) return op.type === 'remove'; // already gone is as good as removed
   if (op.type === 'edit') { if (op.name) writeName(indi, op.name); if (op.birth) writeEvent(indi, 'BIRT', op.birth); if (op.death) writeEvent(indi, 'DEAT', op.death); return true; }
