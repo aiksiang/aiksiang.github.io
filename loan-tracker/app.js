@@ -62,13 +62,25 @@ function use(data, at = Date.now()) {
 /** Three everyday currencies, then any other that isn't settled. */
 const live = () => [...USUAL, ...Object.keys(balance).filter(c => !USUAL.includes(c) && balance[c]).sort()];
 
+const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const fade = n => { if (!still()) n.animate([{ opacity: .2 }, { opacity: 1 }], 200); };
+/** Closes up the row that was just taken out. The timer is for a page in the background, where animations wait. */
+async function fold(row) {
+  if (!row || still()) return;
+  row.style.overflow = 'hidden'; row.style.minHeight = 0;
+  const a = row.animate([{ height: row.offsetHeight + 'px', opacity: 1 }, { height: 0, paddingBlock: 0, opacity: 0 }], { duration: 220, easing: 'ease-out', fill: 'forwards' });
+  await Promise.race([a.finished, new Promise(ok => setTimeout(ok, 300))]);
+}
+
 function draw() {
+  const before = [...$('postcard').querySelectorAll('.num')].map(n => n.textContent);
   $('postcard').replaceChildren(...[...people].reverse().map(p => {
     const sums = live().filter(c => balance[c] && (balance[c] > 0) === (p === people[1]));
     return el('div', 'side', el('h2', '', p + ' owes ' + other(p)), ...(sums.length ? sums.map(c => el('p', 'num', money(balance[c], c))) : [el('div', '', 'Nothing', $('stamps').content.cloneNode(true))]));
   }));
+  if (before.length) for (const n of $('postcard').querySelectorAll('.num')) n.classList.toggle('changed', !before.includes(n.textContent));
   if (show !== 'All' && !live().includes(show)) show = 'All';
-  choices($('filters'), ['All', ...live()], show, symbol, c => { show = c; shown = PAGE; draw(); });
+  choices($('filters'), ['All', ...live()], show, symbol, c => { show = c; shown = PAGE; draw(); fade($('list')); });
   $('currency').replaceChildren(...[...new Set([...live(), ...Object.keys(SYMBOL)])].map(c => new Option(c, c, false, c === currency)));
   list(); form();
 }
@@ -85,7 +97,7 @@ function list() {
     const amount = el('span', 'num', money(e.cents, e.cur));
     if (show !== 'All') amount.append(el('small', '', 'bal ' + (e.after < 0 ? '−' : '') + number(e.after, e.cur)));
     const row = el('div', 'row', badge(e.who), el('div', '', el('b', '', e.what), el('span', 'quiet', `${e.who} → ${other(e.who)} · ${d} ${MONTHS[m - 1].slice(0, 3)}`)), amount);
-    if (fresh && e.i === fresh.i) row.classList.add('new');
+    if (fresh && e.i === fresh.i) { row.classList.add('new'); if (!fresh.seen) row.classList.add('arrive'); fresh.seen = true; }
     months.at(-1).rows.append(row);
   }
   $('list').replaceChildren(...months.map(m => el('section', '', el('h2', '', m.name), m.rows)));
@@ -129,7 +141,7 @@ function setDate(iso) {
   $('days').replaceChildren(...Array.from({ length: SPAN * 2 + 1 }, (_, i) => {
     const d = plus(stripFrom, i), first = d.endsWith('-01'), b = el('button', first ? 'first' : '', el('small', '', d === today() ? 'Today' : first ? short(d) : weekday(d)), String(Number(d.slice(8))));
     b.type = 'button'; b.tabIndex = -1; b.ariaLabel = say(d); b.setAttribute('aria-pressed', false);
-    b.onclick = () => $('days').scrollTo({ left: i * CELL, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    b.onclick = () => $('days').scrollTo({ left: i * CELL, behavior: still() ? 'auto' : 'smooth' });
     return b;
   }));
   mark(); centre();
@@ -154,7 +166,7 @@ $('date').onchange = () => { if ($('date').value) setDate($('date').value); };
 function adding(on) {
   document.body.classList.toggle('adding', on);
   for (const x of [document.querySelector('header'), $('main'), $('postcard'), $('bar')]) x.inert = on;
-  if (on) { hideToast(); if (!$('what').value && !$('amount').value) setDate(today()); $('amount').focus(); } else $('open').focus({ preventScroll: true });
+  if (on) { hideToast(); if (!$('what').value && !$('amount').value) setDate(today()); $('amount').focus({ preventScroll: true }); } else $('open').focus({ preventScroll: true });
 }
 function clear() { $('amount').value = $('what').value = who = ''; setDate(today()); $('refused').hidden = true; }
 $('open').onclick = () => adding(true);
@@ -196,7 +208,7 @@ async function change(work, done) {
   try { await signedIn(); await work(); } catch (err) { return toast(words(err)); }
   await read(); toast(done);
 }
-$('undo').onclick = () => { hideToast(); change(() => ledger.undo(undoing), 'Taken out again'); };
+$('undo').onclick = () => { hideToast(); change(async () => { await ledger.undo(undoing); await fold(document.querySelector('.row.new')); }, 'Taken out again'); };
 $('bring').onclick = async () => { $('bring').disabled = true; await change(() => ledger.bringIn(), 'Brought into the Ledger tab'); $('bring').disabled = false; };
 function find(on) {
   $('tools').classList.toggle('finding', on);

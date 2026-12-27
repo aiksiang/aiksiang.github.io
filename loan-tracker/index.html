@@ -16,6 +16,7 @@
   --indigo: light-dark(#3846A8, #5A6AD6); --indigo-hover: light-dark(#26317A, #4A59C4); --indigo-soft: light-dark(#E4E7F8, #2A2F5E); --indigo-ink: light-dark(#3846A8, #B3BCF7);
   --fab: light-dark(#1F1D2B, #F2EFE8); --on-fab: light-dark(#FFFFFF, #1F1D2B); --scrim: light-dark(rgba(31,29,43,.28), rgba(0,0,0,.5));
   --warn: light-dark(#9A5600, #F0B25C); --warn-bg: light-dark(#FBF0DC, #3A2D14); --error: light-dark(#B3261E, #F29089); --error-bg: light-dark(#F9E3E1, #40201E);
+  --ease: cubic-bezier(.16,1,.3,1);
   --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 * { box-sizing: border-box; min-width: 0; }
@@ -28,7 +29,7 @@ button, input { font: inherit; color: inherit; } button { cursor: pointer; -webk
 .quiet { font-size: 13px; color: var(--muted); }
 .box { background: var(--card); border: 1px solid var(--line); border-radius: 7px; }
 .link { display: inline-flex; align-items: center; min-height: 44px; font-size: 13px; font-weight: 600; color: var(--indigo-ink); text-decoration: none; }
-.primary { width: 100%; min-height: 48px; border: 0; border-radius: 10px; background: var(--indigo); color: #FFFFFF; font-weight: 700; transition: background-color .2s; }
+.primary { width: 100%; min-height: 48px; border: 0; border-radius: 10px; background: var(--indigo); color: #FFFFFF; font-weight: 700; }
 .primary:hover { background: var(--indigo-hover); } .primary:disabled { background: var(--line); color: var(--muted); cursor: default; }
 .text { min-height: 44px; padding: 0 8px; border: 0; background: none; font-size: 14px; font-weight: 600; color: var(--indigo-ink); }
 .note { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; padding: 8px 12px; border-radius: 10px; font-size: 13px; font-weight: 600; background: var(--warn-bg); color: var(--warn); }
@@ -87,14 +88,25 @@ fieldset { border: 0; margin: 0; padding: 0; } legend { padding: 0 0 6px; }
 #toast button { min-height: 44px; margin-right: -10px; padding: 0 12px; border: 0; background: none; font-weight: 700; text-decoration: underline; }
 @media (max-width: 819px) {
   #form { position: fixed; inset: auto 0 0; z-index: 3; max-height: 100%; overflow-y: auto; padding-bottom: calc(20px + env(safe-area-inset-bottom)); background: var(--paper); border-width: 1px 0 0; border-radius: 20px 20px 0 0; box-shadow: 0 -6px 20px rgba(31,29,43,.12); }
-  body:not(.adding) :is(#form, #scrim) { display: none; } body.adding { overflow: hidden; }
+  #form { transition: transform .32s var(--ease), visibility 0s; } #scrim { transition: opacity .25s, visibility 0s; } body.adding { overflow: hidden; }
+  body:not(.adding) :is(#form, #scrim) { visibility: hidden; transition-delay: 0s, .32s; } body:not(.adding) #form { transform: translateY(100%); } body:not(.adding) #scrim { opacity: 0; }
 }
 @media (min-width: 820px) {
   #page { padding: 16px 40px 40px; } #columns { display: grid; grid-template-columns: 400px 1fr; gap: 32px; align-items: start; }
   #side { position: sticky; top: 16px; } #main { margin: 0; } #form { box-shadow: 0 2px 8px rgba(31,29,43,.08); }
   #bar, #scrim, #cancel { display: none; } #toast { bottom: 32px; }
 }
-@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+/* Things that come and go fade and slide a little. Older browsers just show them. */
+#toast, #gate, .note, #effect, #columns, #wipe { transition: opacity .22s, translate .3s var(--ease), display .22s allow-discrete; }
+#toast[hidden] { opacity: 0; translate: 0 16px; }
+@starting-style { #toast { opacity: 0; translate: 0 16px; } #gate, .note, #effect, #columns { opacity: 0; translate: 0 8px; } #wipe { opacity: 0; } }
+/* These leave at once, so nothing moves twice. */
+:is(#gate, .note, #columns, #wipe)[hidden], #effect:empty { transition: none; }
+.primary, .text, #filters button, #payers button, #days button, .field, .under { transition: background-color .2s, border-color .2s, color .2s, box-shadow .2s, scale .15s; }
+:is(.primary, .text, #filters button, #payers button):active:not(:disabled) { scale: .97; }
+.row.arrive { animation: arrive .45s var(--ease); } @keyframes arrive { from { opacity: 0; translate: 0 -12px; background: var(--indigo); } }
+.num.changed { animation: changed .6s var(--ease); } @keyframes changed { from { opacity: 0; translate: 0 6px; color: var(--indigo-ink); } }
+@media (prefers-reduced-motion: reduce) { *, ::before, ::after { transition: none !important; animation: none !important; } }
 </style>
 </head>
 <body>
