@@ -1,0 +1,279 @@
+import config from './config.js';
+import { Google } from './google.js';
+import { Ledger } from './ledger.js';
+
+const $ = id => document.getElementById(id);
+const USUAL = ['SGD', 'MYR', 'USD'], WHOLE = ['JPY', 'KRW', 'VND', 'ISK'];
+const SYMBOL = { SGD: 'S$', MYR: 'RM', USD: 'US$', JPY: '¥', THB: '฿', TWD: 'NT$', KRW: '₩', IDR: 'Rp', VND: '₫', HKD: 'HK$', CNY: 'CN¥', PHP: '₱', INR: '₹', AUD: 'A$', NZD: 'NZ$', EUR: '€', GBP: '£', CHF: 'CHF', CAD: 'C$', TRY: '₺', NOK: 'Nkr', SEK: 'Skr', DKK: 'Dkr', ISK: 'Ikr' }, symbol = c => SYMBOL[c] || c;
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+/** Yen and the like have no cents, but any that are there still show. */
+const number = (cents, c) => { const d = WHOLE.includes(c) && cents % 100 === 0 ? 0 : 2; return (Math.abs(cents) / 100).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }); };
+const money = (cents, c) => symbol(c) + (/[a-z]$/i.test(symbol(c)) ? ' ' : '') + number(cents, c);
+/** The two names, from the sheet. */
+let people = ['', ''];
+const other = p => people[1 - people.indexOf(p)];
+/** Above zero, the second person owes the first. */
+const signed = e => e.who === people[0] ? e.cents : -e.cents;
+/** Everything shown is text, never HTML. */
+const el = (tag, cls, ...kids) => { const n = document.createElement(tag); if (cls) n.className = cls; n.append(...kids); return n; };
+const today = () => { const d = new Date(); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-'); };
+
+// Days are text like 2026-12-31, and sums on them are done in UTC, so no time zone can shift them.
+const DAY = 864e5, WEEK = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const plus = (iso, n) => new Date(Date.parse(iso) + n * DAY).toISOString().slice(0, 10), apart = (a, b) => (Date.parse(a) - Date.parse(b)) / DAY;
+const weekday = iso => WEEK[new Date(iso).getUTCDay()], short = iso => MONTHS[Number(iso.slice(5, 7)) - 1].slice(0, 3);
+const say = iso => `${weekday(iso)} ${Number(iso.slice(8))} ${short(iso)} ${iso.slice(0, 4)}`;
+/** "3", "3 dec", "3/12" or "3 dec 26". A day alone is in the month shown; with no year, it's the nearest one. Empty if it isn't a date. */
+function readDay(text, shown, now) {
+  const [day, month, year] = text.toLowerCase().replace(/\b(sun|mon|tue|wed|thu|fri|sat)[a-z]*/g, ' ').match(/\d+|[a-z]+/g) || [];
+  const m = !month ? Number(shown.slice(5, 7)) : /\d/.test(month) ? Number(month) : month.length > 2 ? MONTHS.findIndex(x => x.toLowerCase().startsWith(month)) + 1 : 0;
+  const make = y => { const iso = `${y}-${String(m).padStart(2, '0')}-${String(Number(day)).padStart(2, '0')}`; return !isNaN(Date.parse(iso)) && plus(iso, 0) === iso ? iso : ''; };
+  if (year) return make(year.length === 2 ? '20' + year : year);
+  if (!month) return make(shown.slice(0, 4));
+  const y = Number(now.slice(0, 4));
+  return [y, y - 1, y + 1].map(make).filter(Boolean).sort((a, b) => Math.abs(apart(a, now)) - Math.abs(apart(b, now)))[0] || '';
+}
+
+const google = new Google(config);
+const store = { get: k => { try { return JSON.parse(localStorage.getItem('loan.' + k)); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem('loan.' + k, JSON.stringify(v)); } catch { /* private mode */ } } };
+let ledger = store.get('sheet') && new Ledger((path, body) => google.sheets(path, body), store.get('sheet'));
+/** For anything started by a tap: signs in first if Google's hour is up. Nothing may be awaited before this. */
+const signedIn = async () => { if (!google.signedIn) await google.signIn(); };
+
+const PAGE = 60;
+let entries = [], balance = {}, show = 'All', shown = PAGE, currency = 'SGD', who = '', date = '', stripFrom = '', undoing = null, tried = null, fresh = '', readAt = 0, busy = false, toastTimer;
+
+function use(data, at = Date.now()) {
+  readAt = at;
+  if (String(people) !== String(data.people)) { people = data.people; who = ''; payers(); }
+  balance = {};
+  entries = data.entries.map(([date, what, cents, cur, by], i) => ({ i, date, what, cents, cur, who: by })).sort((a, b) => a.date.localeCompare(b.date) || a.i - b.i);
+  for (const e of entries) e.after = balance[e.cur] = (balance[e.cur] || 0) + signed(e);
+  entries.reverse();
+  $('sheet').href = data.url;
+  $('late').firstChild.textContent = data.waiting === 1 ? '1 entry was added the old way.' : data.waiting + ' entries were added the old way.';
+  $('late').hidden = !data.waiting;
+  $('unreadable').textContent = 'Not counted, because something is missing or misspelt in the Ledger tab: row ' + data.unreadable.join(', ') + '.';
+  $('unreadable').hidden = !data.unreadable.length;
+  $('status').hidden = $('problem').hidden = $('gate').hidden = $('saved').hidden = true;
+  $('columns').hidden = $('bar').hidden = $('sheet').hidden = false;
+  draw();
+}
+/** Three everyday currencies, then any other that isn't settled. */
+const live = () => [...USUAL, ...Object.keys(balance).filter(c => !USUAL.includes(c) && balance[c]).sort()];
+
+function draw() {
+  $('postcard').replaceChildren(...[...people].reverse().map(p => {
+    const sums = live().filter(c => balance[c] && (balance[c] > 0) === (p === people[1]));
+    return el('div', 'side', el('h2', '', p + ' owes ' + other(p)), ...(sums.length ? sums.map(c => el('p', 'num', money(balance[c], c))) : [el('div', '', 'Nothing', $('stamps').content.cloneNode(true))]));
+  }));
+  if (show !== 'All' && !live().includes(show)) show = 'All';
+  choices($('filters'), ['All', ...live()], show, symbol, c => { show = c; shown = PAGE; draw(); });
+  $('currency').replaceChildren(...[...new Set([...live(), ...Object.keys(SYMBOL)])].map(c => new Option(c, c, false, c === currency)));
+  list(); form();
+}
+function choices(box, all, on, name, pick) {
+  box.replaceChildren(...all.map(c => { const b = el('button', '', name(c)); b.type = 'button'; b.setAttribute('aria-pressed', c === on); b.onclick = () => { pick(c); [...box.children][all.indexOf(c)]?.focus(); }; return b; }));
+}
+const badge = p => { const b = el('span', 'who p' + people.indexOf(p), p[0]); b.ariaHidden = 'true'; return b; };
+
+function list() {
+  const q = $('search').value.trim().toLowerCase(), found = entries.filter(e => (show === 'All' || e.cur === show) && e.what.toLowerCase().includes(q)), months = [];
+  for (const e of found.slice(0, shown)) {
+    const [y, m, d] = e.date.split('-').map(Number), name = MONTHS[m - 1] + ' ' + y;
+    if (months.at(-1)?.name !== name) months.push({ name, rows: el('div', 'box') });
+    const amount = el('span', 'num', money(e.cents, e.cur));
+    if (show !== 'All') amount.append(el('small', '', 'bal ' + (e.after < 0 ? '−' : '') + number(e.after, e.cur)));
+    const row = el('div', 'row', badge(e.who), el('div', '', el('b', '', e.what), el('span', 'quiet', `${e.who} → ${other(e.who)} · ${d} ${MONTHS[m - 1].slice(0, 3)}`)), amount);
+    if (fresh && e.i === fresh.i) row.classList.add('new');
+    months.at(-1).rows.append(row);
+  }
+  $('list').replaceChildren(...months.map(m => el('section', '', el('h2', '', m.name), m.rows)));
+  $('more').textContent = !found.length ? 'Nothing matches.' : found.length > shown ? 'Loading older entries…' : `That’s all ${found.length === 1 ? 'of it: 1 entry' : found.length + ' entries'}.`;
+}
+new IntersectionObserver(([x]) => { if (x.isIntersecting && $('more').textContent.startsWith('Loading')) { shown += PAGE; list(); } }, { rootMargin: '600px' }).observe($('more'));
+
+const typed = () => { const t = $('amount').value.replace(/[,\s]/g, ''); return (WHOLE.includes(currency) ? /^\d+$/ : /^(\d+\.?\d{0,2}|\.\d{1,2})$/).test(t) ? Math.round(Number(t) * 100) : 0; };
+const ready = () => typed() > 0 && who && $('what').value.trim() && date && !busy;
+function form() {
+  $('sign').textContent = symbol(currency);
+  for (const b of $('payers').children) b.setAttribute('aria-pressed', b.value === who);
+  const cents = typed(), now = balance[currency] || 0;
+  let text = '';
+  if ($('amount').value.trim() && !cents) text = `Type the amount as a plain number, like ${WHOLE.includes(currency) ? '1200' : '12.50'}.`;
+  else if (cents && who) {
+    const next = now + (who === people[0] ? cents : -cents), flips = now && next && now > 0 !== next > 0;
+    text = !next ? `That clears the ${symbol(currency)} balance.` : `${next > 0 ? people[1] : people[0]} will owe ${money(next, currency)}` + (flips ? `. Now it’s ${now > 0 ? people[1] : people[0]} who owes.` : ` (now ${money(now, currency)})`);
+  }
+  $('effect').textContent = text;
+  $('save').disabled = !ready();
+  $('save').textContent = busy ? 'Adding…' : 'Add to the sheet';
+}
+const payers = () => $('payers').replaceChildren(...people.map(p => { const b = el('button', '', badge(p), el('span', '', el('b', '', p), el('span', 'quiet', 'for ' + other(p)))); b.type = 'button'; b.value = p; b.onclick = () => { who = p; form(); }; return b; }));
+for (const id of ['amount', 'what']) $(id).oninput = form;
+$('currency').onchange = () => { currency = $('currency').value; form(); };
+
+// The date: scroll the days, type it, or use the calendar. The day in the middle is the one picked.
+const CELL = 48, SPAN = 60;
+function mark() {
+  if (document.activeElement !== $('day')) $('day').value = say(date);
+  $('date').value = date;
+  const i = apart(date, stripFrom);
+  for (const b of $('days').querySelectorAll('[aria-pressed=true]')) b.setAttribute('aria-pressed', false);
+  $('days').children[i]?.setAttribute('aria-pressed', true);
+  form();
+}
+const centre = () => { $('days').scrollLeft = apart(date, stripFrom) * CELL; };
+function setDate(iso) {
+  date = iso; stripFrom = plus(iso, -SPAN);
+  $('days').replaceChildren(...Array.from({ length: SPAN * 2 + 1 }, (_, i) => {
+    const d = plus(stripFrom, i), first = d.endsWith('-01'), b = el('button', first ? 'first' : '', el('small', '', d === today() ? 'Today' : first ? short(d) : weekday(d)), String(Number(d.slice(8))));
+    b.type = 'button'; b.tabIndex = -1; b.ariaLabel = say(d); b.setAttribute('aria-pressed', false);
+    b.onclick = () => $('days').scrollTo({ left: i * CELL, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    return b;
+  }));
+  mark(); centre();
+}
+$('days').onscroll = () => {
+  if (!$('days').clientWidth) return; // the form is closed
+  const iso = plus(stripFrom, Math.max(0, Math.min(SPAN * 2, Math.round($('days').scrollLeft / CELL))));
+  if (iso !== date) { date = iso; mark(); }
+};
+// Near either end, carry on from there.
+$('days').onscrollend = () => { if (Math.abs(apart(date, stripFrom) - SPAN) > SPAN - 10) setDate(date); };
+new ResizeObserver(() => { if ($('days').clientWidth) centre(); }).observe($('days'));
+$('day').onfocus = () => $('day').select();
+$('day').onblur = () => { setDate(readDay($('day').value, date, today()) || date); $('day').value = say(date); };
+$('day').onkeydown = e => {
+  const n = { ArrowUp: 1, ArrowDown: -1 }[e.key];
+  if (n) { e.preventDefault(); setDate(plus(date, n)); $('day').value = say(date); }
+  if (e.key === 'Enter') { e.preventDefault(); $('day').blur(); }
+};
+$('date').onchange = () => { if ($('date').value) setDate($('date').value); };
+
+function adding(on) {
+  document.body.classList.toggle('adding', on);
+  for (const x of [document.querySelector('header'), $('main'), $('postcard'), $('bar')]) x.inert = on;
+  if (on) { hideToast(); if (!$('what').value && !$('amount').value) setDate(today()); $('amount').focus(); } else $('open').focus({ preventScroll: true });
+}
+function clear() { $('amount').value = $('what').value = who = ''; setDate(today()); $('refused').hidden = true; }
+$('open').onclick = () => adding(true);
+$('cancel').onclick = $('scrim').onclick = () => adding(false);
+addEventListener('keydown', e => { if (e.key === 'Escape' && document.body.classList.contains('adding')) adding(false); });
+
+function toast(text, canUndo) {
+  clearTimeout(toastTimer);
+  $('toast').firstElementChild.textContent = text; $('undo').hidden = !canUndo; $('toast').hidden = false;
+  toastTimer = setTimeout(hideToast, canUndo ? 12000 : 5000);
+}
+function hideToast() { $('toast').hidden = true; }
+const words = e => String(e?.message || e).replace(/^\w*Error: /, '');
+
+$('form').onsubmit = async e => {
+  e.preventDefault();
+  if (!ready()) return;
+  const entry = { date, what: $('what').value.trim(), cents: typed(), currency, who }, key = JSON.stringify(entry);
+  busy = true; $('refused').hidden = true; form();
+  try {
+    await signedIn();
+    const again = tried?.key === key; // the same entry, after a try that may have gone through
+    if (!again) tried = { key, at: await ledger.stamp() };
+    entry.at = tried.at;
+    await ledger.add(entry, again);
+    undoing = entry; tried = null;
+  } catch (err) {
+    busy = false;
+    if (!err.unsure) tried = null;
+    $('refused').textContent = words(err) + (err.unsure ? ' It may have been added. Trying again is safe: it won’t go in twice.' : ' It wasn’t added.'); $('refused').hidden = false;
+    return form();
+  }
+  busy = false; show = 'All'; shown = PAGE; find(false);
+  clear(); if (document.body.classList.contains('adding')) adding(false);
+  await read(undoing.at); toast('Added to the sheet', true);
+};
+/** Undo and Bring in: do it, read the sheet again, say so. */
+async function change(work, done) {
+  try { await signedIn(); await work(); } catch (err) { return toast(words(err)); }
+  await read(); toast(done);
+}
+$('undo').onclick = () => { hideToast(); change(() => ledger.undo(undoing), 'Taken out again'); };
+$('bring').onclick = async () => { $('bring').disabled = true; await change(() => ledger.bringIn(), 'Brought into the Ledger tab'); $('bring').disabled = false; };
+function find(on) {
+  $('tools').classList.toggle('finding', on);
+  $('search').tabIndex = on ? 0 : -1; $('glass').ariaLabel = on ? 'Close search' : 'Search entries';
+  if (!on && $('search').value) { $('search').value = ''; search(); }
+  if (on) $('search').focus(); else $('search').blur();
+}
+function search() { $('wipe').hidden = !$('search').value; shown = PAGE; list(); }
+$('search').oninput = search;
+$('search').onkeydown = e => { if (e.key === 'Escape') find(false); };
+$('glass').onclick = () => find(!$('tools').classList.contains('finding'));
+$('wipe').onclick = () => { $('search').value = ''; search(); $('search').focus(); };
+// A tap elsewhere puts the keyboard away, but only an empty search closes.
+document.addEventListener('mousedown', e => { if ($('tools').classList.contains('finding') && !$('find').contains(e.target)) { $('search').blur(); if (!$('search').value) find(false); } });
+let reading = 0;
+async function read(added) {
+  if (!config.clientId) return gate('Not set up yet', 'The app still needs its Google Cloud details. The README says where they go.');
+  if (!google.known) return gate('Sign in with Google', 'The app opens one sheet, the one you choose next, and nothing else in your Drive.', 'Sign in', connect);
+  if (!ledger) return askSheet();
+  if (!google.signedIn) return stale();
+  const turn = ++reading;
+  try {
+    const data = await ledger.load();
+    if (turn !== reading || (busy && !added)) return;
+    if (data.missing) return gate('That’s a different sheet', 'It has no Ledger tab.', 'Choose another sheet', () => askSheet());
+    const i = added ? data.entries.findIndex(e => Math.abs(e[5] - added) < 1e-8) : -1;
+    fresh = i < 0 ? '' : { i };
+    store.set('data', { data, at: Date.now() }); use(data);
+  } catch (err) {
+    if (turn !== reading) return;
+    if (err.kind === 'signin') return stale();
+    if (err.kind === 'denied') return askSheet('Can’t open the sheet', 'Either the sheet isn’t shared with this Google account, or this account hasn’t picked it in Google’s window yet. ');
+    if (!$('columns').hidden) return stale(words(err));
+    $('status').hidden = true; $('problem').firstElementChild.textContent = 'Couldn’t read the sheet. ' + words(err); $('problem').hidden = false;
+  }
+}
+/** What was last read stays on screen, and adding still works: it signs in on the tap. */
+function stale(why = '') {
+  if ($('columns').hidden) return gate('Sign in again', 'Google asks again after about an hour.', 'Sign in', connect);
+  const t = new Date(readAt);
+  $('status').hidden = $('problem').hidden = true;
+  $('saved').firstElementChild.textContent = (why ? why + ' ' : '') + `As of ${t.getDate()} ${MONTHS[t.getMonth()].slice(0, 3)}, ${t.toTimeString().slice(0, 5)}.`; $('saved').hidden = false;
+}
+/** Google only opens a sheet for the app once each account has picked it in Google's window. That happens on localhost, where the API key is; after that the link is enough. */
+function askSheet(title = 'Choose the sheet', why = '') {
+  if (config.apiKey) gate(title, why + 'Pick the sheet in Google’s window. Each Google account does this once.', 'Choose the sheet', choose, 'Use another account', () => connect(true));
+  else { gate(title, why + 'Paste the sheet’s link.', 'Open the sheet', choose, 'Use another account', () => connect(true)); $('gate').querySelector('input').hidden = false; }
+}
+/** One thing to do before the balances can show. */
+function gate(title, text, go, act, second, act2) {
+  const [h, p, link, a, b] = $('gate').children;
+  link.hidden = true;
+  h.textContent = title; p.textContent = text; a.textContent = go || ''; b.textContent = second || '';
+  a.hidden = !go; b.hidden = !second;
+  const run = f => async () => { a.disabled = b.disabled = true; try { await f(); } catch (err) { if (err.kind !== 'closed') p.textContent = words(err); } a.disabled = b.disabled = false; };
+  a.onclick = run(() => act()); b.onclick = run(() => act2());
+  a.disabled = b.disabled = false;
+  $('gate').hidden = false; $('status').hidden = $('problem').hidden = $('saved').hidden = $('columns').hidden = $('bar').hidden = $('sheet').hidden = true;
+}
+async function connect(another) {
+  if (another === true) await google.signIn(true); else await signedIn();
+  await read();
+}
+async function choose() {
+  await signedIn();
+  const link = $('gate').querySelector('input').value.trim();
+  const id = config.apiKey ? await google.pick() : (/\/spreadsheets\/d\/([\w-]+)/.exec(link) || /^([\w-]{20,})$/.exec(link))?.[1];
+  if (!id && !config.apiKey) throw new Error('That isn’t a link to a Google Sheet.');
+  if (id) { store.set('sheet', id); ledger = new Ledger((path, body) => google.sheets(path, body), id); }
+  await read();
+}
+$('refresh').onclick = async () => { try { await signedIn(); await read(); } catch (err) { if (err.kind !== 'closed') toast(words(err)); } };
+$('leave').onclick = () => { google.forget(); for (const k of ['sheet', 'data']) localStorage.removeItem('loan.' + k); location.reload(); };
+// The other person may have added something since.
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !busy && ledger && Date.now() - readAt > 60000) read(); });
+google.prepare().catch(() => {});
+clear();
+const saved = google.known && ledger && store.get('data');
+if (saved?.data?.people) use(saved.data, saved.at);
+read();
