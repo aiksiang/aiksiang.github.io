@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Loan tracker</title>
+<title>Loan Tracker</title>
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -38,7 +38,8 @@ button, input { font: inherit; color: inherit; } button { cursor: pointer; -webk
 .note.bad { background: var(--error-bg); color: var(--error); } .note button { flex: none; color: inherit; text-decoration: underline; }
 
 #page { max-width: 1080px; margin: auto; padding: 8px max(16px, env(safe-area-inset-right)) calc(112px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
+header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; } header h1 { flex: 1; }
+#reload { flex: none; width: 44px; height: 44px; margin: 0 -12px 0 4px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--indigo-ink); } #reload svg { display: block; margin: auto; } #reload:disabled svg { animation: turn .8s linear infinite; } @keyframes turn { to { rotate: 360deg; } }
 #gate { display: flex; flex-direction: column; gap: 14px; max-width: 420px; margin: 24px auto; padding: 20px; } #saved { margin-bottom: 12px; } #leave { align-self: center; }
 #side, #main { display: flex; flex-direction: column; gap: 16px; } #main { margin-top: 16px; gap: 12px; }
 
@@ -113,7 +114,7 @@ fieldset { border: 0; margin: 0; padding: 0; } legend { padding: 0 0 6px; }
 </head>
 <body>
 <div id="page">
-  <header><h1>Loan tracker</h1><a id="sheet" class="link" target="_blank" rel="noopener" hidden>Open the sheet</a></header>
+  <header><h1>Loan Tracker</h1><a id="sheet" class="link" target="_blank" rel="noopener" hidden>Open the sheet</a><button id="reload" aria-label="Refresh" title="Refresh" hidden><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66L20 8.700M20 4v4.700h-4.700"/></svg></button></header>
   <p id="status" class="quiet" role="status">Reading the sheet…</p>
   <section id="gate" class="box" hidden><h2></h2><p class="quiet"></p><input class="field" aria-label="Link to the sheet" placeholder="https://docs.google.com/spreadsheets/…" autocomplete="off" hidden><button class="primary"></button><button class="text"></button></section>
   <p id="saved" class="note" role="status" hidden><span></span><button class="text" id="refresh">Refresh</button></p>

@@ -56,7 +56,7 @@ function use(data, at = Date.now()) {
   $('unreadable').textContent = 'Not counted, because something is missing or misspelt in the Ledger tab: row ' + data.unreadable.join(', ') + '.';
   $('unreadable').hidden = !data.unreadable.length;
   $('status').hidden = $('problem').hidden = $('gate').hidden = $('saved').hidden = true;
-  $('columns').hidden = $('bar').hidden = $('sheet').hidden = false;
+  $('columns').hidden = $('bar').hidden = $('sheet').hidden = $('reload').hidden = false;
   draw();
 }
 /** Three everyday currencies, then any other that isn't settled. */
@@ -266,7 +266,7 @@ function gate(title, text, go, act, second, act2) {
   const run = f => async () => { a.disabled = b.disabled = true; try { await f(); } catch (err) { if (err.kind !== 'closed') p.textContent = words(err); } a.disabled = b.disabled = false; };
   a.onclick = run(() => act()); b.onclick = run(() => act2());
   a.disabled = b.disabled = false;
-  $('gate').hidden = false; $('status').hidden = $('problem').hidden = $('saved').hidden = $('columns').hidden = $('bar').hidden = $('sheet').hidden = true;
+  $('gate').hidden = false; $('status').hidden = $('problem').hidden = $('saved').hidden = $('columns').hidden = $('bar').hidden = $('sheet').hidden = $('reload').hidden = true;
 }
 async function connect(another) {
   if (another === true) await google.signIn(true); else await signedIn();
@@ -280,7 +280,15 @@ async function choose() {
   if (id) { store.set('sheet', id); ledger = new Ledger((path, body) => google.sheets(path, body), id); }
   await read();
 }
-$('refresh').onclick = async () => { try { await signedIn(); await read(); } catch (err) { if (err.kind !== 'closed') toast(words(err)); } };
+$('refresh').onclick = $('reload').onclick = async () => {
+  const before = readAt;
+  $('refresh').disabled = $('reload').disabled = true;
+  try {
+    await signedIn(); await read();
+    if (readAt !== before && ($('toast').hidden || $('undo').hidden)) toast('Up to date'); // an Undo on offer stays
+  } catch (err) { if (err.kind !== 'closed') toast(words(err)); }
+  $('refresh').disabled = $('reload').disabled = false;
+};
 $('leave').onclick = () => { google.forget(); for (const k of ['sheet', 'data']) localStorage.removeItem('loan.' + k); location.reload(); };
 // The other person may have added something since.
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !busy && ledger && Date.now() - readAt > 60000) read(); });
