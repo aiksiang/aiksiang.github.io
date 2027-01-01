@@ -1,6 +1,7 @@
 import config from './config.js';
 import { Google } from './google.js';
 import { Ledger } from './ledger.js';
+import { isLink, readLink } from './link.js';
 
 const $ = id => document.getElementById(id);
 const USUAL = ['SGD', 'MYR', 'USD'], WHOLE = ['JPY', 'KRW', 'VND', 'ISK'];
@@ -41,11 +42,11 @@ let ledger = store.get('sheet') && new Ledger((path, body) => google.sheets(path
 const signedIn = async () => { if (!google.signedIn) await google.signIn(); };
 
 const PAGE = 60;
-let entries = [], balance = {}, show = 'All', shown = PAGE, currency = 'SGD', who = '', date = '', stripFrom = '', undoing = null, tried = null, fresh = '', readAt = 0, busy = false, toastTimer;
+let entries = [], balance = {}, show = 'All', shown = PAGE, currency = 'SGD', who = '', date = '', stripFrom = '', undoing = null, tried = null, fresh = '', readAt = 0, busy = false, linked = null, toastTimer;
 
 function use(data, at = Date.now()) {
   readAt = at;
-  if (String(people) !== String(data.people)) { people = data.people; who = ''; payers(); }
+  if (String(people) !== String(data.people)) { people = data.people; who = linked ? payer(linked.paid) : ''; payers(); }
   balance = {};
   entries = data.entries.map(([date, what, cents, cur, by], i) => ({ i, date, what, cents, cur, who: by })).sort((a, b) => a.date.localeCompare(b.date) || a.i - b.i);
   for (const e of entries) e.after = balance[e.cur] = (balance[e.cur] || 0) + signed(e);
@@ -57,7 +58,7 @@ function use(data, at = Date.now()) {
   $('unreadable').hidden = !data.unreadable.length;
   $('status').hidden = $('problem').hidden = $('gate').hidden = $('saved').hidden = true;
   $('columns').hidden = $('bar').hidden = $('sheet').hidden = $('reload').hidden = false;
-  draw();
+  draw(); fill();
 }
 /** Three everyday currencies, then any other that isn't settled. */
 const live = () => [...USUAL, ...Object.keys(balance).filter(c => !USUAL.includes(c) && balance[c]).sort()];
@@ -81,9 +82,9 @@ function draw() {
   if (before.length) for (const n of $('postcard').querySelectorAll('.num')) n.classList.toggle('changed', !before.includes(n.textContent));
   if (show !== 'All' && !live().includes(show)) show = 'All';
   choices($('filters'), ['All', ...live()], show, symbol, c => { show = c; shown = PAGE; draw(); fade($('list')); });
-  $('currency').replaceChildren(...[...new Set([...live(), ...Object.keys(SYMBOL)])].map(c => new Option(c, c, false, c === currency)));
-  list(); form();
+  currencies(); list(); form();
 }
+const currencies = () => $('currency').replaceChildren(...[...new Set([...live(), ...Object.keys(SYMBOL), currency])].map(c => new Option(c, c, false, c === currency)));
 function choices(box, all, on, name, pick) {
   box.replaceChildren(...all.map(c => { const b = el('button', '', name(c)); b.type = 'button'; b.setAttribute('aria-pressed', c === on); b.onclick = () => { pick(c); [...box.children][all.indexOf(c)]?.focus(); }; return b; }));
 }
@@ -118,11 +119,12 @@ function form() {
     text = !next ? `That clears the ${symbol(currency)} balance.` : `${next > 0 ? people[1] : people[0]} will owe ${money(next, currency)}` + (flips ? `. Now it’s ${now > 0 ? people[1] : people[0]} who owes.` : ` (now ${money(now, currency)})`);
   }
   $('effect').textContent = text;
+  about();
   $('save').disabled = !ready();
   $('save').textContent = busy ? 'Adding…' : 'Add to the sheet';
 }
 const payers = () => $('payers').replaceChildren(...people.map(p => { const b = el('button', '', badge(p), el('span', '', el('b', '', p), el('span', 'quiet', 'for ' + other(p)))); b.type = 'button'; b.value = p; b.onclick = () => { who = p; form(); }; return b; }));
-for (const id of ['amount', 'what']) $(id).oninput = form;
+for (const id of ['amount', 'what']) $(id).oninput = () => { if (blank()) linked = null; form(); };
 $('currency').onchange = () => { currency = $('currency').value; form(); };
 
 // The date: scroll the days, type it, or use the calendar. The day in the middle is the one picked.
@@ -163,12 +165,40 @@ $('day').onkeydown = e => {
 };
 $('date').onchange = () => { if ($('date').value) setDate($('date').value); };
 
-function adding(on) {
+// A link can fill in the form (link.js). Nothing is saved until Add is pressed.
+const blank = () => !$('what').value && !$('amount').value;
+/** The link says "me" or "partner". Which name is "me" is asked once and kept on this device. Empty if it isn't known. */
+const payer = paid => { const me = store.get('me'); return !paid || !people.includes(me) ? '' : paid === 'me' ? me : other(me); };
+/** Runs once the sheet has been read. The link stays in the address until then, so signing in first doesn't lose it. */
+function fill() {
+  if (!isLink(location.hash) || busy || $('columns').hidden) return;
+  const link = readLink(location.hash);
+  history.replaceState(null, '', location.pathname + location.search);
+  if (!link) return;
+  if (matchMedia('(max-width: 819px)').matches) adding(true, $('form')); // not the amount: that would bring up the keyboard
+  $('amount').value = !link.cents ? '' : link.cents % 100 ? (link.cents / 100).toFixed(2) : link.cents / 100;
+  $('what').value = link.what;
+  if (link.currency) currency = link.currency;
+  who = payer(link.paid);
+  linked = { paid: link.paid, ask: link.paid && !who, missing: [!link.cents && 'amount', !link.currency && 'currency', !link.what && 'description', !link.paid && 'who paid', !link.date && 'date'].filter(Boolean) };
+  $('refused').hidden = true;
+  currencies(); setDate(link.date || today());
+}
+addEventListener('hashchange', fill);
+/** What to know about a form that a link filled in. */
+function about() {
+  const twin = linked && who && entries.find(e => e.date === date && e.cents === typed() && e.cur === currency && e.who === who), m = linked?.missing || [];
+  $('ask').textContent = !linked?.ask ? '' : (linked.paid === 'me' ? 'You paid this one, so tap your name.' : 'The other person paid this one, so tap their name.') + ' It’s remembered for next time.';
+  $('check').textContent = [m.length && `The link didn’t give the ${m.join(', ').replace(/, ([^,]*)$/, ' and $1')}. Check before adding.`, twin && `Already in the list: “${twin.what}”, with the same date, amount and payer.`].filter(Boolean).join(' ');
+  $('check').hidden = !$('check').textContent;
+}
+
+function adding(on, focus = $('amount')) {
   document.body.classList.toggle('adding', on);
   for (const x of [document.querySelector('header'), $('main'), $('postcard'), $('bar')]) x.inert = on;
-  if (on) { hideToast(); if (!$('what').value && !$('amount').value) setDate(today()); $('amount').focus({ preventScroll: true }); } else $('open').focus({ preventScroll: true });
+  if (on) { hideToast(); if (blank()) { linked = null; setDate(today()); } focus.focus({ preventScroll: true }); } else $('open').focus({ preventScroll: true });
 }
-function clear() { $('amount').value = $('what').value = who = ''; setDate(today()); $('refused').hidden = true; }
+function clear() { linked = null; $('amount').value = $('what').value = who = ''; setDate(today()); $('refused').hidden = true; }
 $('open').onclick = () => adding(true);
 $('cancel').onclick = $('scrim').onclick = () => adding(false);
 addEventListener('keydown', e => { if (e.key === 'Escape' && document.body.classList.contains('adding')) adding(false); });
@@ -199,6 +229,7 @@ $('form').onsubmit = async e => {
     $('refused').textContent = words(err) + (err.unsure ? ' It may have been added. Trying again is safe: it won’t go in twice.' : ' It wasn’t added.'); $('refused').hidden = false;
     return form();
   }
+  if (linked?.ask) store.set('me', linked.paid === 'me' ? who : other(who)); // only now, so a slip of the finger isn't kept
   busy = false; show = 'All'; shown = PAGE; find(false);
   clear(); if (document.body.classList.contains('adding')) adding(false);
   await read(undoing.at); toast('Added to the sheet', true);
@@ -269,7 +300,7 @@ function gate(title, text, go, act, second, act2) {
   $('gate').hidden = false; $('status').hidden = $('problem').hidden = $('saved').hidden = $('columns').hidden = $('bar').hidden = $('sheet').hidden = $('reload').hidden = true;
 }
 async function connect(another) {
-  if (another === true) await google.signIn(true); else await signedIn();
+  if (another === true) { await google.signIn(true); localStorage.removeItem('loan.me'); } else await signedIn();
   await read();
 }
 async function choose() {
@@ -289,7 +320,7 @@ $('refresh').onclick = $('reload').onclick = async () => {
   } catch (err) { if (err.kind !== 'closed') toast(words(err)); }
   $('refresh').disabled = $('reload').disabled = false;
 };
-$('leave').onclick = () => { google.forget(); for (const k of ['sheet', 'data']) localStorage.removeItem('loan.' + k); location.reload(); };
+$('leave').onclick = () => { google.forget(); for (const k of ['sheet', 'data', 'me']) localStorage.removeItem('loan.' + k); location.reload(); };
 // The other person may have added something since.
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !busy && ledger && Date.now() - readAt > 60000) read(); });
 google.prepare().catch(() => {});

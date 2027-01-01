@@ -10,7 +10,7 @@ const FORMATS = [DAY, TEXT, { type: 'NUMBER', pattern: '#,##0.00' }, TEXT, TEXT,
 const serial = iso => Date.parse(iso) / 864e5 + 25569
 const iso = n => new Date((Math.floor(n) - 25569) * 864e5).toISOString().slice(0, 10)
 const isDate = v => typeof v === 'number' && v > 36526 && v < 73050 // the years 2000 to 2099
-const realDate = s => /^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(Date.parse(s)) && new Date(s).toISOString().slice(0, 10) === s
+export const realDate = s => /^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(Date.parse(s)) && new Date(s).toISOString().slice(0, 10) === s
 const cents = n => Math.round(n * 100)
 const formRow = source => Number(/^form row (\d+)$/.exec(source)?.[1] || 1)
 const last = rows => Math.max(1, ...rows.map(r => formRow(r[7])))

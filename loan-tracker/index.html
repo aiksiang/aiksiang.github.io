@@ -70,7 +70,7 @@ fieldset { border: 0; margin: 0; padding: 0; } legend { padding: 0 0 6px; }
 #payers [aria-pressed=true] { border-color: var(--indigo); background: var(--indigo-soft); } #payers b { display: block; font-weight: 600; }
 .who { flex: none; width: 34px; height: 34px; border: 1.5px solid var(--hue); border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 700; background: color-mix(in srgb, var(--hue) 16%, var(--card)); }
 .p0 { --hue: #1F8099; } .p1 { --hue: #B84B6E; }
-#effect:empty { display: none; } #effect { padding: 10px 12px; border-radius: 10px; background: var(--indigo-soft); color: var(--indigo-ink); font-size: 13px; font-weight: 600; line-height: 1.5; }
+#effect:empty, #ask:empty { display: none; } #ask { margin-bottom: 8px; } #form:focus { outline: 0; } #effect, #ask { padding: 10px 12px; border-radius: 10px; background: var(--indigo-soft); color: var(--indigo-ink); font-size: 13px; font-weight: 600; line-height: 1.5; }
 
 #tools { display: flex; align-items: center; } #filters { flex: 1 1 0; display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
 #find { position: relative; flex: none; display: flex; align-items: center; overflow: hidden; width: 44px; height: 44px; margin-left: 8px; border-radius: 999px; transition: width .3s cubic-bezier(.16,1,.3,1), background-color .22s; } #find svg { display: block; margin: auto; }
@@ -124,17 +124,18 @@ fieldset { border: 0; margin: 0; padding: 0; } legend { padding: 0 0 6px; }
       <section id="postcard" class="box" aria-label="Balance"></section>
       <template id="stamps"><svg id="stamp" width="44" height="54" viewBox="0 0 50 60" aria-hidden="true"><rect width="50" height="60" fill="#3846A8"/><path d="M0 6V60M50 6V60M5 0H50M5 60H50" fill="none" stroke="var(--card)" stroke-width="4.8" stroke-linecap="round" stroke-dasharray="0 8"/><rect x="7" y="8" width="36" height="44" fill="#E3A21A"/><path d="M15 24h19m-5-5 5 5-5 5M35 37H16m5-5-5 5 5 5" fill="none" stroke="#1F1D2B" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></template>
       <button id="scrim" aria-label="Close" tabindex="-1"></button>
-      <form id="form" class="box" aria-label="Add" novalidate>
+      <form id="form" class="box" aria-label="Add" tabindex="-1" novalidate>
         <div class="head"><h2>Add</h2><button type="button" id="cancel" class="text">Cancel</button></div>
         <div class="pair"><label class="under sum"><span id="sign" aria-hidden="true"></span><input id="amount" aria-label="Amount" inputmode="decimal" autocomplete="off" placeholder="0"></label><select id="currency" class="field" aria-label="Currency"></select></div>
         <input id="what" class="under" aria-label="What was it for" placeholder="What was it for?" autocomplete="off" maxlength="200">
-        <fieldset><legend>Who paid?</legend><div id="payers"></div></fieldset>
+        <fieldset><legend>Who paid?</legend><p id="ask" role="status"></p><div id="payers"></div></fieldset>
         <div>
           <div class="pair"><label class="day">Date<input id="day" class="field" autocomplete="off"></label>
             <span id="calendar" class="field"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg><input id="date" type="date" aria-label="Pick a date from a calendar"></span></div>
           <div id="days"></div>
         </div>
         <p id="effect" aria-live="polite"></p>
+        <p id="check" class="note" role="status" hidden></p>
         <p id="refused" class="note bad" role="alert" hidden></p>
         <button id="save" class="primary">Add to the sheet</button>
       </form>
