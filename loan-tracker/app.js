@@ -128,7 +128,7 @@ function form() {
   $('save').disabled = !ready();
   $('save').textContent = editing ? busy ? 'Saving…' : 'Save changes' : busy ? 'Adding…' : 'Add to the sheet';
 }
-const payers = () => $('payers').replaceChildren(...people.map(p => { const b = el('button', '', badge(p), el('span', '', el('b', '', p), el('span', 'quiet', 'for ' + other(p)))); b.type = 'button'; b.value = p; b.onclick = () => { who = p; form(); }; return b; }));
+const payers = () => $('payers').replaceChildren(...people.map(p => { const b = el('button', '', badge(p), el('span', '', el('b', '', p), el('span', 'quiet', other(p) + ' owes'))); b.type = 'button'; b.value = p; b.onclick = () => { who = p; form(); }; return b; }));
 for (const id of ['amount', 'what']) $(id).oninput = () => { if (blank()) linked = null; form(); };
 $('currency').onchange = () => { currency = $('currency').value; form(); };
 
