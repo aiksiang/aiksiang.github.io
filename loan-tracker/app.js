@@ -57,7 +57,7 @@ function use(data, at = Date.now()) {
   $('unreadable').textContent = 'Not counted, because something is missing or misspelt in the Ledger tab: row ' + data.unreadable.join(', ') + '.';
   $('unreadable').hidden = !data.unreadable.length;
   $('status').hidden = $('problem').hidden = $('gate').hidden = $('saved').hidden = true;
-  $('columns').hidden = $('bar').hidden = $('sheet').hidden = $('reload').hidden = false;
+  $('columns').hidden = $('bar').hidden = $('sheet').hidden = false;
   draw(); fill();
 }
 /** Three everyday currencies, then any other that isn't settled. */
@@ -333,7 +333,7 @@ function stale(why = '') {
   if ($('columns').hidden) return gate('Sign in again', 'Google asks again after about an hour.', 'Sign in', connect);
   const t = new Date(readAt);
   $('status').hidden = $('problem').hidden = true;
-  $('saved').firstElementChild.textContent = (why ? why + ' ' : '') + `As of ${t.getDate()} ${MONTHS[t.getMonth()].slice(0, 3)}, ${t.toTimeString().slice(0, 5)}.`; $('saved').hidden = false;
+  $('saved').firstElementChild.textContent = (why ? why + ' ' : '') + `As of ${t.getDate()} ${MONTHS[t.getMonth()].slice(0, 3)}, ${t.toTimeString().slice(0, 5)}. Tap ↻ at the top for the latest.`; $('saved').hidden = false;
 }
 /** Google only opens a sheet for the app once each account has picked it in Google's window. That happens on localhost, where the API key is; after that the link is enough. */
 function askSheet(title = 'Choose the sheet', why = '') {
@@ -349,7 +349,7 @@ function gate(title, text, go, act, second, act2) {
   const run = f => async () => { a.disabled = b.disabled = true; try { await f(); } catch (err) { if (err.kind !== 'closed') p.textContent = words(err); } a.disabled = b.disabled = false; };
   a.onclick = run(() => act()); b.onclick = run(() => act2());
   a.disabled = b.disabled = false;
-  $('gate').hidden = false; $('status').hidden = $('problem').hidden = $('saved').hidden = $('columns').hidden = $('bar').hidden = $('sheet').hidden = $('reload').hidden = true;
+  $('gate').hidden = false; $('status').hidden = $('problem').hidden = $('saved').hidden = $('columns').hidden = $('bar').hidden = $('sheet').hidden = true;
 }
 async function connect(another) {
   if (another === true) { await google.signIn(true); localStorage.removeItem('loan.me'); } else await signedIn();
@@ -363,15 +363,31 @@ async function choose() {
   if (id) { store.set('sheet', id); ledger = new Ledger((path, body) => google.sheets(path, body), id); }
   await read();
 }
-$('refresh').onclick = $('reload').onclick = async () => {
-  const before = readAt;
-  $('refresh').disabled = $('reload').disabled = true;
+/** The one refresh: the newest app, then the newest entries. An app on the Home Screen has no browser button for it. */
+$('reload').onclick = async () => {
+  if (busy) return;
+  $('reload').disabled = true;
   try {
-    await signedIn(); await read();
-    if (readAt !== before && ($('toast').hidden || $('undo').hidden)) toast('Up to date'); // an Undo on offer stays
-  } catch (err) { if (err.kind !== 'closed') toast(words(err)); }
-  $('refresh').disabled = $('reload').disabled = false;
+    if (google.known && ledger) await signedIn().catch(err => { if (err.kind !== 'closed') throw err; });
+    if (editing) { const before = readAt; await read(); if (readAt !== before) toast('Entries are up to date'); return; } // starting again would lose the edit
+    // Browsers keep the app's files for a while, so fetch each again before starting over. Offline, this stops here and the page stays.
+    const files = performance.getEntriesByType('resource').map(r => r.name.split('?')[0]).filter(u => u.startsWith(location.origin) && u.endsWith('.js'));
+    await Promise.all([location.pathname, ...new Set(files)].map(async u => { const r = await fetch(u, { cache: 'reload', signal: AbortSignal.timeout(15000) }); if (!r.ok) throw 0; await r.arrayBuffer(); }))
+      .catch(() => { throw new Error('Couldn’t refresh. Check your connection.'); });
+    try { sessionStorage.setItem('loan.refreshed', JSON.stringify(blank() ? {} : { amount: $('amount').value, what: $('what').value, currency, who, date })); } catch { /* private mode */ }
+    location.reload();
+  } catch (err) { toast(words(err)); } finally { $('reload').disabled = false; }
 };
+/** After a refresh: puts back anything half typed, and says it worked. */
+async function refreshed(first) {
+  let kept;
+  try { kept = JSON.parse(sessionStorage.getItem('loan.refreshed')); sessionStorage.removeItem('loan.refreshed'); } catch { /* private mode */ }
+  if (!kept) return;
+  if (kept.date) { $('amount').value = kept.amount; $('what').value = kept.what; currency = kept.currency; currencies(); setDate(kept.date); }
+  await first;
+  if (people.includes(kept.who)) { who = kept.who; form(); }
+  if (!$('columns').hidden && $('saved').hidden) toast('Up to date');
+}
 $('leave').onclick = () => { google.forget(); for (const k of ['sheet', 'data', 'me']) localStorage.removeItem('loan.' + k); location.reload(); };
 // The other person may have added something since.
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !busy && ledger && Date.now() - readAt > 60000) read(); });
@@ -379,4 +395,4 @@ google.prepare().catch(() => {});
 clear();
 const saved = google.known && ledger && store.get('data');
 if (saved?.data?.people) use(saved.data, saved.at);
-read();
+refreshed(read());

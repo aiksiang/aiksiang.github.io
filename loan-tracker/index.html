@@ -116,11 +116,11 @@ fieldset { border: 0; margin: 0; padding: 0; } legend { padding: 0 0 6px; }
 </head>
 <body>
 <div id="page">
-  <header><h1>Loan Tracker</h1><a id="sheet" class="link" target="_blank" rel="noopener" hidden>Open the sheet</a><button id="reload" aria-label="Refresh" title="Refresh" hidden><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66L20 8.700M20 4v4.700h-4.700"/></svg></button></header>
+  <header><h1>Loan Tracker</h1><a id="sheet" class="link" target="_blank" rel="noopener" hidden>Open the sheet</a><button id="reload" aria-label="Refresh" title="Refresh"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66L20 8.700M20 4v4.700h-4.700"/></svg></button></header>
   <p id="status" class="quiet" role="status">Reading the sheet…</p>
   <section id="gate" class="box" hidden><h2></h2><p class="quiet"></p><input class="field" aria-label="Link to the sheet" placeholder="https://docs.google.com/spreadsheets/…" autocomplete="off" hidden><button class="primary"></button><button class="text"></button></section>
-  <p id="saved" class="note" role="status" hidden><span></span><button class="text" id="refresh">Refresh</button></p>
-  <p id="problem" class="note bad" role="alert" hidden><span></span><button class="text" id="retry">Reload</button></p>
+  <p id="saved" class="note" role="status" hidden><span></span></p>
+  <p id="problem" class="note bad" role="alert" hidden><span></span></p>
   <div id="columns" hidden>
     <div id="side">
       <section id="postcard" class="box" aria-label="Balance"></section>
