@@ -1,6 +1,6 @@
 import config from './config.js';
 import { Google } from './google.js';
-import { Ledger } from './ledger.js';
+import { Ledger, isEntry } from './ledger.js';
 import { isLink, readLink } from './link.js';
 
 const $ = id => document.getElementById(id);
@@ -42,13 +42,13 @@ let ledger = store.get('sheet') && new Ledger((path, body) => google.sheets(path
 const signedIn = async () => { if (!google.signedIn) await google.signIn(); };
 
 const PAGE = 60;
-let entries = [], balance = {}, show = 'All', shown = PAGE, currency = 'SGD', who = '', date = '', stripFrom = '', undoing = null, tried = null, fresh = '', readAt = 0, busy = false, linked = null, toastTimer;
+let entries = [], balance = {}, show = 'All', shown = PAGE, currency = 'SGD', who = '', date = '', stripFrom = '', undoing = null, tried = null, fresh = '', readAt = 0, busy = false, linked = null, editing = null, draft = null, toastTimer;
 
 function use(data, at = Date.now()) {
   readAt = at;
   if (String(people) !== String(data.people)) { people = data.people; who = linked ? payer(linked.paid) : ''; payers(); }
   balance = {};
-  entries = data.entries.map(([date, what, cents, cur, by], i) => ({ i, date, what, cents, cur, who: by })).sort((a, b) => a.date.localeCompare(b.date) || a.i - b.i);
+  entries = data.entries.map(([date, what, cents, cur, by, at], i) => ({ i, date, what, cents, cur, who: by, at })).sort((a, b) => a.date.localeCompare(b.date) || a.i - b.i);
   for (const e of entries) e.after = balance[e.cur] = (balance[e.cur] || 0) + signed(e);
   entries.reverse();
   $('sheet').href = data.url;
@@ -97,7 +97,9 @@ function list() {
     if (months.at(-1)?.name !== name) months.push({ name, rows: el('div', 'box') });
     const amount = el('span', 'num', money(e.cents, e.cur));
     if (show !== 'All') amount.append(el('small', '', 'bal ' + (e.after < 0 ? '−' : '') + number(e.after, e.cur)));
-    const row = el('div', 'row', badge(e.who), el('div', '', el('b', '', e.what), el('span', 'quiet', `${e.who} → ${other(e.who)} · ${d} ${MONTHS[m - 1].slice(0, 3)}`)), amount);
+    const row = el('button', 'row', badge(e.who), el('div', '', el('b', '', e.what), el('span', 'quiet', `${e.who} → ${other(e.who)} · ${d} ${MONTHS[m - 1].slice(0, 3)}`)), amount);
+    row.type = 'button'; row.entry = e.i; row.title = 'Edit'; row.onclick = () => edit(e);
+    if (e.i === editing?.i) row.classList.add('picked');
     if (fresh && e.i === fresh.i) { row.classList.add('new'); if (!fresh.seen) row.classList.add('arrive'); fresh.seen = true; }
     months.at(-1).rows.append(row);
   }
@@ -106,22 +108,25 @@ function list() {
 }
 new IntersectionObserver(([x]) => { if (x.isIntersecting && $('more').textContent.startsWith('Loading')) { shown += PAGE; list(); } }, { rootMargin: '600px' }).observe($('more'));
 
-const typed = () => { const t = $('amount').value.replace(/[,\s]/g, ''); return (WHOLE.includes(currency) ? /^\d+$/ : /^(\d+\.?\d{0,2}|\.\d{1,2})$/).test(t) ? Math.round(Number(t) * 100) : 0; };
-const ready = () => typed() > 0 && who && $('what').value.trim() && date && !busy;
+const plain = cents => String(cents % 100 ? (cents / 100).toFixed(2) : cents / 100);
+const typed = () => { const t = $('amount').value.replace(/[,\s]/g, ''); if (editing && currency === editing.cur && t === plain(editing.cents)) return editing.cents; return (WHOLE.includes(currency) ? /^\d+$/ : /^(\d+\.?\d{0,2}|\.\d{1,2})$/).test(t) ? Math.round(Number(t) * 100) : 0; };
+const ready = () => typed() > 0 && who && $('what').value.trim() && date && !busy && (!editing || altered());
+/** Whether the form says anything different from the entry being edited. */
+const altered = () => typed() !== editing.cents || currency !== editing.cur || who !== editing.who || date !== editing.date || $('what').value.trim() !== editing.what.trim();
 function form() {
   $('sign').textContent = symbol(currency);
   for (const b of $('payers').children) b.setAttribute('aria-pressed', b.value === who);
   const cents = typed(), now = balance[currency] || 0;
   let text = '';
   if ($('amount').value.trim() && !cents) text = `Type the amount as a plain number, like ${WHOLE.includes(currency) ? '1200' : '12.50'}.`;
-  else if (cents && who) {
-    const next = now + (who === people[0] ? cents : -cents), flips = now && next && now > 0 !== next > 0;
+  else if (cents && who && (!editing || altered())) {
+    const next = now - (editing?.cur === currency ? signed(editing) : 0) + (who === people[0] ? cents : -cents), flips = now && next && now > 0 !== next > 0;
     text = !next ? `That clears the ${symbol(currency)} balance.` : `${next > 0 ? people[1] : people[0]} will owe ${money(next, currency)}` + (flips ? `. Now it’s ${now > 0 ? people[1] : people[0]} who owes.` : ` (now ${money(now, currency)})`);
   }
   $('effect').textContent = text;
   about();
   $('save').disabled = !ready();
-  $('save').textContent = busy ? 'Adding…' : 'Add to the sheet';
+  $('save').textContent = editing ? busy ? 'Saving…' : 'Save changes' : busy ? 'Adding…' : 'Add to the sheet';
 }
 const payers = () => $('payers').replaceChildren(...people.map(p => { const b = el('button', '', badge(p), el('span', '', el('b', '', p), el('span', 'quiet', 'for ' + other(p)))); b.type = 'button'; b.value = p; b.onclick = () => { who = p; form(); }; return b; }));
 for (const id of ['amount', 'what']) $(id).oninput = () => { if (blank()) linked = null; form(); };
@@ -172,11 +177,12 @@ const payer = paid => { const me = store.get('me'); return !paid || !people.incl
 /** Runs once the sheet has been read. The link stays in the address until then, so signing in first doesn't lose it. */
 function fill() {
   if (!isLink(location.hash) || busy || $('columns').hidden) return;
+  if (editing) stopEditing();
   const link = readLink(location.hash);
   history.replaceState(null, '', location.pathname + location.search);
   if (!link) return;
   if (matchMedia('(max-width: 819px)').matches) adding(true, $('form')); // not the amount: that would bring up the keyboard
-  $('amount').value = !link.cents ? '' : link.cents % 100 ? (link.cents / 100).toFixed(2) : link.cents / 100;
+  $('amount').value = link.cents ? plain(link.cents) : '';
   $('what').value = link.what;
   if (link.currency) currency = link.currency;
   who = payer(link.paid);
@@ -199,9 +205,34 @@ function adding(on, focus = $('amount')) {
   if (on) { hideToast(); if (blank()) { linked = null; setDate(today()); } focus.focus({ preventScroll: true }); } else $('open').focus({ preventScroll: true });
 }
 function clear() { linked = null; $('amount').value = $('what').value = who = ''; setDate(today()); $('refused').hidden = true; }
+/** The same form, filled in from an entry. Anything half typed for a new one comes back afterwards. */
+function edit(e) {
+  if (busy) return;
+  if (!editing) draft = { amount: $('amount').value, what: $('what').value, currency, who, date, linked };
+  editing = e; linked = null;
+  $('amount').value = plain(e.cents); $('what').value = e.what; currency = e.cur; who = e.who;
+  editForm(); setDate(e.date);
+  if (matchMedia('(max-width: 819px)').matches) adding(true, $('form')); else { hideToast(); $('form').focus({ preventScroll: true }); }
+}
+function stopEditing() {
+  editing = null;
+  $('amount').value = draft.amount; $('what').value = draft.what; ({ currency, who, linked } = draft);
+  editForm(); setDate(draft.date); draft = null;
+}
+function editForm() {
+  document.body.classList.toggle('editing', !!editing);
+  $('form').ariaLabel = $('form').querySelector('h2').textContent = editing ? 'Edit' : 'Add';
+  $('refused').hidden = true; currencies(); list();
+}
+function close() {
+  if (editing && busy) return; // wait to hear whether it was saved
+  const row = editing?.i;
+  if (document.body.classList.contains('adding')) adding(false);
+  if (editing) { stopEditing(); [...document.querySelectorAll('.row')].find(r => r.entry === row)?.focus({ preventScroll: true }); }
+}
 $('open').onclick = () => adding(true);
-$('cancel').onclick = $('scrim').onclick = () => adding(false);
-addEventListener('keydown', e => { if (e.key === 'Escape' && document.body.classList.contains('adding')) adding(false); });
+$('cancel').onclick = $('scrim').onclick = close;
+addEventListener('keydown', e => { if (e.key === 'Escape' && (editing || document.body.classList.contains('adding'))) close(); });
 
 function toast(text, canUndo) {
   clearTimeout(toastTimer);
@@ -214,6 +245,7 @@ const words = e => String(e?.message || e).replace(/^\w*Error: /, '');
 $('form').onsubmit = async e => {
   e.preventDefault();
   if (!ready()) return;
+  if (editing) return saveEdit();
   const entry = { date, what: $('what').value.trim(), cents: typed(), currency, who }, key = JSON.stringify(entry);
   busy = true; $('refused').hidden = true; form();
   try {
@@ -222,7 +254,7 @@ $('form').onsubmit = async e => {
     if (!again) tried = { key, at: await ledger.stamp() };
     entry.at = tried.at;
     await ledger.add(entry, again);
-    undoing = entry; tried = null;
+    undoing = async () => { await ledger.undo(entry); await fold(document.querySelector('.row.new')); }; tried = null;
   } catch (err) {
     busy = false;
     if (!err.unsure) tried = null;
@@ -232,14 +264,34 @@ $('form').onsubmit = async e => {
   if (linked?.ask) store.set('me', linked.paid === 'me' ? who : other(who)); // only now, so a slip of the finger isn't kept
   busy = false; show = 'All'; shown = PAGE; find(false);
   clear(); if (document.body.classList.contains('adding')) adding(false);
-  await read(undoing.at); toast('Added to the sheet', true);
+  await read(r => Math.abs(r[5] - entry.at) < 1e-8); toast('Added to the sheet', true);
 };
+async function saveEdit() {
+  const before = { date: editing.date, what: editing.what, cents: editing.cents, currency: editing.cur, who: editing.who, at: editing.at };
+  const after = { ...before, date, what: $('what').value.trim(), cents: typed(), currency, who }, key = JSON.stringify([before, after]);
+  busy = true; $('refused').hidden = true; form();
+  try {
+    await signedIn();
+    const again = tried?.key === key;
+    tried = { key };
+    await ledger.edit(before, after, again);
+    tried = null;
+  } catch (err) {
+    busy = false;
+    if (!err.unsure) tried = null;
+    $('refused').textContent = words(err) + (err.unsure ? ' It may have been saved. Trying again is safe.' : ' It wasn’t saved.'); $('refused').hidden = false;
+    return form();
+  }
+  undoing = () => ledger.edit(after, before);
+  busy = false; close();
+  await read(r => isEntry(r, after)); toast('Saved to the sheet', true);
+}
 /** Undo and Bring in: do it, read the sheet again, say so. */
 async function change(work, done) {
   try { await signedIn(); await work(); } catch (err) { return toast(words(err)); }
   await read(); toast(done);
 }
-$('undo').onclick = () => { hideToast(); change(async () => { await ledger.undo(undoing); await fold(document.querySelector('.row.new')); }, 'Taken out again'); };
+$('undo').onclick = () => { hideToast(); change(undoing, 'Undone'); };
 $('bring').onclick = async () => { $('bring').disabled = true; await change(() => ledger.bringIn(), 'Brought into the Ledger tab'); $('bring').disabled = false; };
 function find(on) {
   $('tools').classList.toggle('finding', on);
@@ -265,7 +317,7 @@ async function read(added) {
     const data = await ledger.load();
     if (turn !== reading || (busy && !added)) return;
     if (data.missing) return gate('That’s a different sheet', 'It has no Ledger tab.', 'Choose another sheet', () => askSheet());
-    const i = added ? data.entries.findIndex(e => Math.abs(e[5] - added) < 1e-8) : -1;
+    const i = added ? data.entries.findIndex(added) : -1;
     fresh = i < 0 ? '' : { i };
     store.set('data', { data, at: Date.now() }); use(data);
   } catch (err) {
