@@ -39,8 +39,10 @@ button, input { font: inherit; color: inherit; } button { cursor: pointer; -webk
 
 #page { max-width: 1080px; margin: auto; padding: 8px max(16px, env(safe-area-inset-right)) calc(112px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
 header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; } header h1 { flex: 1; }
-#reload { flex: none; width: 44px; height: 44px; margin: 0 -12px 0 4px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--indigo-ink); } #reload svg { display: block; margin: auto; } #reload:disabled svg { animation: turn .8s linear infinite; } @keyframes turn { to { rotate: 360deg; } }
-#gate { display: flex; flex-direction: column; gap: 14px; max-width: 420px; margin: 24px auto; padding: 20px; } #saved { margin-bottom: 12px; } #leave { align-self: center; }
+#menu { position: relative; } #dots { display: block; width: 44px; height: 44px; margin-right: -12px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--indigo-ink); } #dots svg { display: block; margin: auto; } #dots[aria-expanded=true] { background: var(--indigo-soft); }
+#items { position: absolute; top: 48px; right: 0; z-index: 2; width: 190px; overflow: hidden; border-radius: 12px; box-shadow: 0 10px 24px rgba(31,29,43,.18); }
+#items > * { display: flex; align-items: center; width: 100%; min-height: 48px; padding: 0 16px; border: 0; background: none; color: var(--ink); font-size: 15px; font-weight: 500; text-decoration: none; } #items > * + * { border-top: 1px solid var(--line); } #items > :active { background: var(--indigo-soft); } #items > :focus-visible { outline-offset: -2px; } @media (hover: hover) { #items > :hover { background: var(--map); } }
+#gate { display: flex; flex-direction: column; gap: 14px; max-width: 420px; margin: 24px auto; padding: 20px; } #saved { margin-bottom: 12px; }
 #side, #main { display: flex; flex-direction: column; gap: 16px; } #main { margin-top: 16px; gap: 12px; }
 
 #postcard { display: grid; grid-template-columns: 1fr 1fr; padding: 16px 0; box-shadow: 0 2px 8px rgba(31,29,43,.08); }
@@ -116,7 +118,9 @@ fieldset { border: 0; margin: 0; padding: 0; } legend { padding: 0 0 6px; }
 </head>
 <body>
 <div id="page">
-  <header><h1>Loan Tracker</h1><a id="sheet" class="link" target="_blank" rel="noopener" hidden>Open the sheet</a><button id="reload" aria-label="Refresh" title="Refresh"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66L20 8.700M20 4v4.700h-4.700"/></svg></button></header>
+  <header><h1>Loan Tracker</h1>
+    <div id="menu"><button id="dots" aria-label="Menu" aria-expanded="false" aria-controls="items"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button>
+      <div id="items" class="box" hidden><button id="reload">Refresh</button><a id="sheet" target="_blank" rel="noopener" hidden>Open the sheet</a><button id="leave" hidden>Sign out</button></div></div></header>
   <p id="status" class="quiet" role="status">Reading the sheet…</p>
   <section id="gate" class="box" hidden><h2></h2><p class="quiet"></p><input class="field" aria-label="Link to the sheet" placeholder="https://docs.google.com/spreadsheets/…" autocomplete="off" hidden><button class="primary"></button><button class="text"></button></section>
   <p id="saved" class="note" role="status" hidden><span></span></p>
@@ -149,7 +153,6 @@ fieldset { border: 0; margin: 0; padding: 0; } legend { padding: 0 0 6px; }
         <div id="find"><input id="search" aria-label="Search entries" placeholder="Search…" autocomplete="off" tabindex="-1"><button id="wipe" aria-label="Clear" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M6 18 18 6M6 6l12 12"/></svg></button><button id="glass" aria-label="Search entries"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 21l-4.35-4.35M17 11A6 6 0 1 1 5 11a6 6 0 0 1 12 0z"/></svg></button></div></div>
       <div id="list"></div>
       <p id="more" class="quiet"></p>
-      <button id="leave" class="text">Sign out</button>
     </main>
   </div>
 </div>
